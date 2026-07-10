@@ -1,0 +1,17 @@
+[project]
+name = "urban_risk_kit"
+version = "0.1.0"
+description = "Geospatial pipeline for urban incident risk modeling"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas",
+    "geopandas",
+    "shapely",
+    "pyproj",
+    "scikit-learn",
+    "pyyaml",
+    "matplotlib"
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

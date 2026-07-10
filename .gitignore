@@ -1,0 +1,129 @@
+# =========================
+# IDE / JetBrains
+# =========================
+.idea/
+!.idea/.gitignore
+
+# Default ignored files
+/shelf/
+/workspace.xml
+
+# Editor-based HTTP Client requests
+/httpRequests/
+
+# =========================
+# Python
+# =========================
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.conda/
+conda-meta/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# =========================
+# Environment / secrets
+# =========================
+.env
+.env.*
+!.env.example
+
+# =========================
+# Data folders
+# =========================
+data_raw/
+data_intermediate/
+data_processed/
+
+# Optional large/local outputs
+outputs/geopackage/
+outputs/maps/
+outputs/reports/
+outputs/tmp/
+outputs/cache/
+
+# Keep folder structure if you add .gitkeep files
+!data_raw/.gitkeep
+!data_intermediate/.gitkeep
+!data_processed/.gitkeep
+!outputs/.gitkeep
+!outputs/geopackage/.gitkeep
+!outputs/maps/.gitkeep
+!outputs/reports/.gitkeep
+
+# =========================
+# GIS / Geospatial files
+# =========================
+*.gpkg
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+*.qpj
+*.geojson
+*.jsonl
+*.kml
+*.kmz
+*.tif
+*.tiff
+*.vrt
+*.sqlite
+*.sqlite3
+
+# QGIS project backups / temp
+*.qgz~
+*.qgs~
+*.qgd
+*.qgd-wal
+*.qgd-shm
+
+# =========================
+# Large tabular files
+# =========================
+*.csv
+*.tsv
+*.parquet
+*.feather
+*.arrow
+*.xlsx
+*.xls
+
+# Allow small metadata/config examples if needed
+!config/*.yaml
+!config/*.yml
+!config/*.json
+!README.md
+
+# =========================
+# Logs / temporary files
+# =========================
+*.log
+*.tmp
+*.temp
+.DS_Store
+Thumbs.db
+
+# =========================
+# Build / packaging
+# =========================
+build/
+dist/
+*.egg-info/
