@@ -43,22 +43,11 @@ DEFAULT_ML_FEATURE_COLUMNS = [
     "days_since_last_event",
     "days_per_recent_event_1y",
     "days_per_recent_event_3y",
-
-    # Weather features
-    "precip_mm_7d",
-    "precip_mm_30d",
-    "precip_mm_90d",
-    "precip_mm_365d",
-    "rain_days_30d",
-    "rain_days_90d",
-    "max_precip_mm_1d_30d",
-    "max_precip_mm_1d_90d",
-    "days_since_last_precip",
-    "days_since_last_heavy_precip",
-    "tmax_c_mean_30d",
-    "tmin_c_mean_30d",
-    "tavg_est_c_mean_30d",
 ]
+
+
+
+
 
 
 def split_events_by_date(
@@ -1192,3 +1181,19 @@ def run_supervised_temporal_holdout_count_regression(
         print(metrics_table)
 
     return test_grid, metrics_table
+
+def build_month_end_cutoffs(
+    start_date: str,
+    end_date: str,
+) -> list[pd.Timestamp]:
+    """
+    Build monthly cutoff dates using month-end timestamps.
+    """
+    return list(
+        pd.date_range(
+            start=start_date,
+            end=end_date,
+            freq="ME",
+        )
+    )
+

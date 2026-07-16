@@ -73,12 +73,47 @@ datasets:
       - event_date
       - closed_date
 
+  trash_311_events:
+    source: datasf
+    dataset_id: vw6y-z8j6
+    source_url: "https://data.sfgov.org/resource/vw6y-z8j6.geojson?$limit=2000000&$where=service_name%20in(%27Street%20and%20Sidewalk%20Cleaning%27,%27Litter%20Receptacles%27)"
+    local_path: data_raw/san_francisco/trash_311_events.geojson
+    format: geojson
+    schema: auxiliary_events
+
+    geometry:
+      type: existing_geometry
+      crs: EPSG:4326
+
+    source_city: san_francisco
+    source_dataset: sf_311_cases
+
+    column_map:
+      service_request_id: event_id
+      requested_datetime: event_date
+      service_name: event_type
+      service_subtype: event_subtype
+      status_description: status
+      address: address
+      agency_responsible: responsible_agency
+
+    date_columns:
+      - event_date
+      - closed_date
+
 pipeline:
+  dataset_roles:
+    events: sewer_311_events
+    assets: stormwater_assets
+    auxiliary_events: trash_311_events
+
   cell_size: 500
   event_date_column: event_date
   intermediate_gpkg: data_intermediate/san_francisco/sf_drainage_intermediate.gpkg
   processed_gpkg: data_processed/san_francisco/sf_drainage_risk_grid.gpkg
+  risk_grid_layer: risk_grid
   temporal_baseline_gpkg: data_processed/san_francisco/sf_temporal_baseline_evaluation.gpkg
+  temporal_baseline_layer: temporal_baseline_grid
   temporal_baseline_csv: outputs/reports/temporal_baseline_evaluation.csv
   temporal_baseline_main_cutoff: "2022-12-31"
   temporal_baseline_cutoffs:
@@ -88,6 +123,7 @@ pipeline:
     - "2021-12-31"
     - "2022-12-31"
   supervised_gpkg: data_processed/san_francisco/sf_supervised_grid_table.gpkg
+  supervised_layer: supervised_grid_table
   supervised_csv: outputs/reports/sf_supervised_grid_table.csv
   supervised_cutoffs:
     - "2018-12-31"
@@ -96,8 +132,15 @@ pipeline:
     - "2021-12-31"
     - "2022-12-31"
   future_window_months: 12
+  weather_supervised_gpkg: data_processed/san_francisco/sf_supervised_grid_table_weather.gpkg
+  weather_supervised_layer: supervised_grid_table_weather
+  weather_supervised_csv: outputs/reports/sf_supervised_grid_table_weather.csv
+
   monthly_supervised_gpkg: data_processed/san_francisco/sf_monthly_supervised_grid_table_weather.gpkg
+  monthly_supervised_layer: monthly_supervised_grid_table_weather
   monthly_supervised_csv: outputs/reports/sf_monthly_supervised_grid_table_weather.csv
+  auxiliary_event_prefix: trash
+  wet_season_months: [11, 12, 1, 2, 3, 4]
 
   monthly_supervised_start: "2018-01-31"
   monthly_supervised_end: "2022-12-31"
@@ -105,6 +148,8 @@ pipeline:
 
   monthly_train_end: "2021-12-31"
   monthly_test_year: 2022
+  ablation_output_dir: outputs/reports/san_francisco
+  ablation_gpkg_dir: data_processed/san_francisco
 
 weather:
   daily_summaries:

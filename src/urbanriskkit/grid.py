@@ -134,8 +134,6 @@ def build_risk_grid(
         count_column="asset_count",
     )
 
-    grid["risk_score_base"] = grid["event_count"].astype(int)
-
     grid["event_per_asset"] = np.where(
         grid["asset_count"] > 0,
         grid["event_count"] / grid["asset_count"],

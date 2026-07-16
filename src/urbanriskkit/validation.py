@@ -20,6 +20,20 @@ REQUIRED_COLUMNS = {
         "source_city",
         "source_dataset",
     ],
+    "auxiliary_events": [
+        "event_id",
+        "event_date",
+        "event_type",
+        "geometry",
+        "source_city",
+        "source_dataset",
+    ],
+}
+
+EXPECTED_ROLE_SCHEMAS = {
+    "events": "risk_events",
+    "assets": "asset_points",
+    "auxiliary_events": "auxiliary_events",
 }
 
 
@@ -74,3 +88,54 @@ def validate_dataset(
     """
     validate_required_columns(gdf, schema_name)
     validate_geometry(gdf)
+
+
+def validate_dataset_roles(config: dict) -> None:
+    """
+    Validate that configured pipeline roles point to datasets with compatible schemas.
+    """
+    from urbanriskkit.pipeline_config import get_dataset_name
+
+    for role, expected_schema in EXPECTED_ROLE_SCHEMAS.items():
+        dataset_name = get_dataset_name(
+            config,
+            role,
+            required=role != "auxiliary_events",
+        )
+
+        if dataset_name is None:
+            continue
+
+        dataset_config = config["datasets"][dataset_name]
+        actual_schema = dataset_config.get("schema")
+
+        if actual_schema != expected_schema:
+            raise ValueError(
+                f"Dataset role '{role}' points to '{dataset_name}', "
+                f"which uses schema '{actual_schema}'. "
+                f"Expected schema '{expected_schema}'."
+            )
+
+
+def validate_city_config(config: dict) -> None:
+    """
+    Validate city-level config required by the reusable pipeline.
+    """
+    required_top_level_keys = [
+        "city",
+        "default_crs",
+        "analysis_crs",
+        "boundary",
+        "datasets",
+        "pipeline",
+    ]
+
+    missing_keys = [
+        key for key in required_top_level_keys
+        if key not in config
+    ]
+
+    if missing_keys:
+        raise ValueError(f"City config is missing required keys: {missing_keys}")
+
+    validate_dataset_roles(config)

@@ -115,6 +115,7 @@ outputs/cache/
 # =========================
 # Logs / temporary files
 # =========================
+temp.py
 *.log
 *.tmp
 *.temp

@@ -2,35 +2,41 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
-import pandas as pd
 import geopandas as gpd
 
 from urbanriskkit.cleaning import normalize_dataset
 from urbanriskkit.export import save_gpkg
 from urbanriskkit.features import build_grid_features
 from urbanriskkit.geo_cleaning import prepare_geodataframe
-from urbanriskkit.io import download_dataset, load_dataset
-from urbanriskkit.modeling import (evaluate_baseline_temporal_split, evaluate_baseline_multiple_cutoffs,
-                                   build_supervised_grid_table, make_ml_table, run_temporal_ml_classification,
-                                   run_temporal_ml_count_regression, run_supervised_temporal_holdout_classification,
-                                   run_supervised_temporal_holdout_count_regression,)
-from urbanriskkit.validation import validate_dataset
 from urbanriskkit.grid import build_risk_grid
-from urbanriskkit.qa import report_grid_count_coverage, report_feature_summary, report_top_risk_cells, \
-    report_event_dataset_quality, report_asset_dataset_quality
-from urbanriskkit.weather import build_weather_features_by_cutoff, add_weather_features_to_supervised_table, \
-    load_daily_weather
-
-
-def load_city_config(config_path: str | Path) -> dict:
-    """
-    Load a city datasets configuration file.
-    """
-    config_path = Path(config_path)
-
-    with config_path.open("r", encoding="utf-8") as file:
-        return yaml.safe_load(file)
+from urbanriskkit.io import download_dataset, load_dataset
+from urbanriskkit.modeling import (
+    build_supervised_grid_table,
+    evaluate_baseline_multiple_cutoffs,
+    evaluate_baseline_temporal_split,
+    make_ml_table,
+    run_temporal_ml_classification,
+    run_temporal_ml_count_regression,
+)
+from urbanriskkit.pipeline_config import (
+    get_dataset_name,
+    get_pipeline_config,
+    get_pipeline_layer,
+    get_pipeline_path,
+    load_city_config,
+)
+from urbanriskkit.qa import (
+    report_asset_dataset_quality,
+    report_event_dataset_quality,
+    report_feature_summary,
+    report_grid_count_coverage,
+    report_top_risk_cells,
+)
+from urbanriskkit.validation import (
+    validate_city_config,
+    validate_dataset,
+    validate_required_columns,
+)
 
 
 def run_download(config_path: str | Path, overwrite: bool = False) -> None:
@@ -80,14 +86,19 @@ def run_process_intermediate(config_path: str | Path) -> None:
     analysis_crs = config["analysis_crs"]
     bounds = config.get("bounds")
 
-    output_path = Path("data_intermediate/san_francisco/sf_drainage_intermediate.gpkg")
+    output_path = get_pipeline_path(
+        config,
+        "intermediate_gpkg",
+        "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
+    )
 
     for dataset_name, dataset_config in config["datasets"].items():
         print(f"\nProcessing dataset: {dataset_name}")
 
         gdf = load_dataset(dataset_config)
         gdf = normalize_dataset(gdf, dataset_config)
-        validate_dataset(gdf, dataset_config["schema"])
+
+        validate_required_columns(gdf, dataset_config["schema"])
 
         before_count = len(gdf)
 
@@ -115,26 +126,37 @@ def run_process_intermediate(config_path: str | Path) -> None:
         print(f"Saved layer: {dataset_name}")
         print(f"CRS: {gdf.crs}")
 
+
 def run_build_grid(config_path: str | Path) -> None:
     """
-    Build, enrich, validate, and save the drainage risk grid.
+    Build, enrich, validate, and save the configured risk grid.
     """
     config = load_city_config(config_path)
+    validate_city_config(config)
 
-    pipeline_config = config["pipeline"]
+    pipeline_config = get_pipeline_config(config)
     cell_size = pipeline_config.get("cell_size", 500)
+    event_date_column = pipeline_config.get("event_date_column", "event_date")
 
     analysis_crs = config["analysis_crs"]
 
-    intermediate_path = Path(
-        "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg"
+    intermediate_path = get_pipeline_path(
+        config,
+        "intermediate_gpkg",
+        "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
     )
-    output_path = Path(
-        "data_processed/san_francisco/sf_drainage_risk_grid.gpkg"
+    output_path = get_pipeline_path(
+        config,
+        "processed_gpkg",
+        "data_processed/san_francisco/sf_drainage_risk_grid.gpkg",
     )
+    risk_grid_layer = get_pipeline_layer(config, "risk_grid_layer", "risk_grid")
 
-    assets = gpd.read_file(intermediate_path, layer="stormwater_assets")
-    events = gpd.read_file(intermediate_path, layer="sewer_311_events")
+    asset_layer = get_dataset_name(config, "assets")
+    event_layer = get_dataset_name(config, "events")
+
+    assets = gpd.read_file(intermediate_path, layer=asset_layer)
+    events = gpd.read_file(intermediate_path, layer=event_layer)
     boundary = load_city_boundary(config)
 
     report_event_dataset_quality(events)
@@ -152,20 +174,20 @@ def run_build_grid(config_path: str | Path) -> None:
         grid=risk_grid,
         points=events,
         count_column="event_count",
-        label="sewer_311_events",
+        label=event_layer,
     )
 
     report_grid_count_coverage(
         grid=risk_grid,
         points=assets,
         count_column="asset_count",
-        label="stormwater_assets",
+        label=asset_layer,
     )
 
     risk_grid = build_grid_features(
         grid=risk_grid,
         events=events,
-        event_date_column="event_date",
+        event_date_column=event_date_column,
     )
 
     report_feature_summary(risk_grid)
@@ -174,10 +196,11 @@ def run_build_grid(config_path: str | Path) -> None:
     save_gpkg(
         risk_grid,
         output_path=output_path,
-        layer="risk_grid",
+        layer=risk_grid_layer,
     )
 
     print(f"Saved risk grid: {output_path}")
+    print(f"Saved layer: {risk_grid_layer}")
     print(f"Grid cells: {len(risk_grid):,}")
     print(f"CRS: {risk_grid.crs}")
 
@@ -222,39 +245,37 @@ def load_city_boundary(config: dict) -> gpd.GeoDataFrame:
 
     return boundary
 
+
 def run_temporal_baseline_evaluation(config_path: str | Path) -> None:
     """
-    Evaluate whether the baseline risk score captures future events
-    in temporal holdout periods.
+    Evaluate whether the baseline risk score captures future events.
     """
     config = load_city_config(config_path)
+    validate_city_config(config)
 
     analysis_crs = config["analysis_crs"]
 
-    pipeline_config = config.get("pipeline", {})
+    pipeline_config = get_pipeline_config(config)
     cell_size = pipeline_config.get("cell_size", 500)
     event_date_column = pipeline_config.get("event_date_column", "event_date")
     future_window_months = pipeline_config.get("future_window_months", 12)
 
-    intermediate_path = Path(
-        pipeline_config.get(
-            "intermediate_gpkg",
-            "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
-        )
+    intermediate_path = get_pipeline_path(
+        config,
+        "intermediate_gpkg",
+        "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
     )
 
-    temporal_grid_output_path = Path(
-        pipeline_config.get(
-            "temporal_baseline_gpkg",
-            "data_processed/san_francisco/sf_temporal_baseline_evaluation.gpkg",
-        )
+    temporal_grid_output_path = get_pipeline_path(
+        config,
+        "temporal_baseline_gpkg",
+        "data_processed/san_francisco/sf_temporal_baseline_evaluation.gpkg",
     )
 
-    temporal_csv_output_path = Path(
-        pipeline_config.get(
-            "temporal_baseline_csv",
-            "outputs/reports/temporal_baseline_evaluation.csv",
-        )
+    temporal_csv_output_path = get_pipeline_path(
+        config,
+        "temporal_baseline_csv",
+        "outputs/reports/temporal_baseline_evaluation.csv",
     )
 
     main_cutoff_date = pipeline_config.get(
@@ -272,8 +293,11 @@ def run_temporal_baseline_evaluation(config_path: str | Path) -> None:
         ],
     )
 
-    assets = gpd.read_file(intermediate_path, layer="stormwater_assets")
-    events = gpd.read_file(intermediate_path, layer="sewer_311_events")
+    asset_layer = get_dataset_name(config, "assets")
+    event_layer = get_dataset_name(config, "events")
+
+    assets = gpd.read_file(intermediate_path, layer=asset_layer)
+    events = gpd.read_file(intermediate_path, layer=event_layer)
     boundary = load_city_boundary(config)
 
     evaluated_grid, main_evaluation_table = evaluate_baseline_temporal_split(
@@ -301,7 +325,11 @@ def run_temporal_baseline_evaluation(config_path: str | Path) -> None:
     save_gpkg(
         evaluated_grid,
         output_path=temporal_grid_output_path,
-        layer="temporal_baseline_grid",
+        layer=get_pipeline_layer(
+            config,
+            "temporal_baseline_layer",
+            "temporal_baseline_grid",
+        ),
     )
 
     temporal_csv_output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -320,38 +348,37 @@ def run_temporal_baseline_evaluation(config_path: str | Path) -> None:
     print(f"\nSaved temporal baseline grid: {temporal_grid_output_path}")
     print(f"Saved temporal baseline CSV: {temporal_csv_output_path}")
 
+
 def run_build_supervised_table(config_path: str | Path) -> None:
     """
     Build and save a supervised grid-level dataset for ML modeling.
     """
     config = load_city_config(config_path)
+    validate_city_config(config)
 
     analysis_crs = config["analysis_crs"]
 
-    pipeline_config = config.get("pipeline", {})
+    pipeline_config = get_pipeline_config(config)
     cell_size = pipeline_config.get("cell_size", 500)
     event_date_column = pipeline_config.get("event_date_column", "event_date")
     future_window_months = pipeline_config.get("future_window_months", 12)
 
-    intermediate_path = Path(
-        pipeline_config.get(
-            "intermediate_gpkg",
-            "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
-        )
+    intermediate_path = get_pipeline_path(
+        config,
+        "intermediate_gpkg",
+        "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
     )
 
-    supervised_gpkg_output_path = Path(
-        pipeline_config.get(
-            "supervised_gpkg",
-            "data_processed/san_francisco/sf_supervised_grid_table.gpkg",
-        )
+    supervised_gpkg_output_path = get_pipeline_path(
+        config,
+        "supervised_gpkg",
+        "data_processed/san_francisco/sf_supervised_grid_table.gpkg",
     )
 
-    supervised_csv_output_path = Path(
-        pipeline_config.get(
-            "supervised_csv",
-            "outputs/reports/sf_supervised_grid_table.csv",
-        )
+    supervised_csv_output_path = get_pipeline_path(
+        config,
+        "supervised_csv",
+        "outputs/reports/sf_supervised_grid_table.csv",
     )
 
     cutoff_dates = pipeline_config.get(
@@ -365,8 +392,11 @@ def run_build_supervised_table(config_path: str | Path) -> None:
         ],
     )
 
-    assets = gpd.read_file(intermediate_path, layer="stormwater_assets")
-    events = gpd.read_file(intermediate_path, layer="sewer_311_events")
+    asset_layer = get_dataset_name(config, "assets")
+    event_layer = get_dataset_name(config, "events")
+
+    assets = gpd.read_file(intermediate_path, layer=asset_layer)
+    events = gpd.read_file(intermediate_path, layer=event_layer)
     boundary = load_city_boundary(config)
 
     supervised_grid = build_supervised_grid_table(
@@ -388,7 +418,7 @@ def run_build_supervised_table(config_path: str | Path) -> None:
     save_gpkg(
         supervised_grid,
         output_path=supervised_gpkg_output_path,
-        layer="supervised_grid_table",
+        layer=get_pipeline_layer(config, "supervised_layer", "supervised_grid_table"),
     )
 
     supervised_csv_output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -410,27 +440,35 @@ def run_build_supervised_table(config_path: str | Path) -> None:
     print(f"\nSaved supervised GeoPackage: {supervised_gpkg_output_path}")
     print(f"Saved supervised CSV: {supervised_csv_output_path}")
 
+
 def run_temporal_ml_evaluation(config_path: str | Path) -> None:
     """
-    Train and evaluate first-pass ML models for future event risk.
+    Deprecated exploratory ML evaluation.
+
+    Prefer supervised temporal holdout or monthly ablation experiments.
     """
     config = load_city_config(config_path)
+    validate_city_config(config)
 
     analysis_crs = config["analysis_crs"]
 
-    pipeline_config = config.get("pipeline", {})
+    pipeline_config = get_pipeline_config(config)
     cell_size = pipeline_config.get("cell_size", 500)
     future_window_months = pipeline_config.get("future_window_months", 12)
+    event_date_column = pipeline_config.get("event_date_column", "event_date")
+    cutoff_date = pipeline_config.get("temporal_ml_cutoff", "2022-12-31")
 
-    intermediate_path = Path(
-        pipeline_config.get(
-            "intermediate_gpkg",
-            "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
-        )
+    intermediate_path = get_pipeline_path(
+        config,
+        "intermediate_gpkg",
+        "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
     )
 
-    assets = gpd.read_file(intermediate_path, layer="stormwater_assets")
-    events = gpd.read_file(intermediate_path, layer="sewer_311_events")
+    asset_layer = get_dataset_name(config, "assets")
+    event_layer = get_dataset_name(config, "events")
+
+    assets = gpd.read_file(intermediate_path, layer=asset_layer)
+    events = gpd.read_file(intermediate_path, layer=event_layer)
     boundary = load_city_boundary(config)
 
     classification_grid, classification_metrics = run_temporal_ml_classification(
@@ -438,8 +476,8 @@ def run_temporal_ml_evaluation(config_path: str | Path) -> None:
         assets=assets,
         boundary=boundary,
         analysis_crs=analysis_crs,
-        cutoff_date="2022-12-31",
-        event_date_column="event_date",
+        cutoff_date=cutoff_date,
+        event_date_column=event_date_column,
         cell_size=cell_size,
         future_window_months=future_window_months,
         target_column="future_high_event_flag",
@@ -450,40 +488,57 @@ def run_temporal_ml_evaluation(config_path: str | Path) -> None:
         assets=assets,
         boundary=boundary,
         analysis_crs=analysis_crs,
-        cutoff_date="2022-12-31",
-        event_date_column="event_date",
+        cutoff_date=cutoff_date,
+        event_date_column=event_date_column,
         cell_size=cell_size,
         future_window_months=future_window_months,
     )
 
-    classification_output_path = Path(
-        "data_processed/san_francisco/sf_temporal_ml_classification.gpkg"
+    classification_output_path = get_pipeline_path(
+        config,
+        "temporal_ml_classification_gpkg",
+        "data_processed/san_francisco/sf_temporal_ml_classification.gpkg",
     )
 
-    regression_output_path = Path(
-        "data_processed/san_francisco/sf_temporal_ml_regression.gpkg"
+    regression_output_path = get_pipeline_path(
+        config,
+        "temporal_ml_regression_gpkg",
+        "data_processed/san_francisco/sf_temporal_ml_regression.gpkg",
     )
 
-    classification_metrics_output_path = Path(
-        "outputs/reports/san_francisco/temporal_ml_classification_metrics.csv"
+    classification_metrics_output_path = get_pipeline_path(
+        config,
+        "temporal_ml_classification_csv",
+        "outputs/reports/san_francisco/temporal_ml_classification_metrics.csv",
     )
 
-    regression_metrics_output_path = Path(
-        "outputs/reports/san_francisco/temporal_ml_regression_metrics.csv"
+    regression_metrics_output_path = get_pipeline_path(
+        config,
+        "temporal_ml_regression_csv",
+        "outputs/reports/san_francisco/temporal_ml_regression_metrics.csv",
     )
 
     classification_metrics_output_path.parent.mkdir(parents=True, exist_ok=True)
+    regression_metrics_output_path.parent.mkdir(parents=True, exist_ok=True)
 
     save_gpkg(
         classification_grid,
         output_path=classification_output_path,
-        layer="temporal_ml_classification_grid",
+        layer=get_pipeline_layer(
+            config,
+            "temporal_ml_classification_layer",
+            "temporal_ml_classification_grid",
+        ),
     )
 
     save_gpkg(
         regression_grid,
         output_path=regression_output_path,
-        layer="temporal_ml_regression_grid",
+        layer=get_pipeline_layer(
+            config,
+            "temporal_ml_regression_layer",
+            "temporal_ml_regression_grid",
+        ),
     )
 
     classification_metrics.to_csv(
@@ -502,238 +557,18 @@ def run_temporal_ml_evaluation(config_path: str | Path) -> None:
     print(f"Saved regression metrics: {regression_metrics_output_path}")
 
 
-def run_temporal_holdout_evaluation(config_path: str | Path) -> None:
+def run_core_pipeline(config_path: str | Path, overwrite: bool = False) -> None:
     """
-    Train ML models on earlier cutoffs and evaluate on a later temporal holdout.
-    """
-    config = load_city_config(config_path)
+    Run the core UrbanRiskKit risk pipeline.
 
-    pipeline_config = config.get("pipeline", {})
-
-    supervised_gpkg_path = Path(
-        pipeline_config.get(
-            "weather_supervised_gpkg",
-            "data_processed/san_francisco/sf_supervised_grid_table_weather.gpkg",
-        )
-    )
-
-    classification_output_path = Path(
-        pipeline_config.get(
-            "temporal_holdout_classification_gpkg",
-            "data_processed/san_francisco/sf_temporal_holdout_classification.gpkg",
-        )
-    )
-
-    regression_output_path = Path(
-        pipeline_config.get(
-            "temporal_holdout_regression_gpkg",
-            "data_processed/san_francisco/sf_temporal_holdout_regression.gpkg",
-        )
-    )
-
-    classification_metrics_output_path = Path(
-        pipeline_config.get(
-            "temporal_holdout_classification_csv",
-            "outputs/reports/san_francisco/temporal_holdout_classification_metrics.csv",
-        )
-    )
-
-    regression_metrics_output_path = Path(
-        pipeline_config.get(
-            "temporal_holdout_regression_csv",
-            "outputs/reports/san_francisco/temporal_holdout_regression_metrics.csv",
-        )
-    )
-
-    train_cutoff_dates = pipeline_config.get(
-        "temporal_holdout_train_cutoffs",
-        [
-            "2018-12-31",
-            "2019-12-31",
-            "2020-12-31",
-            "2021-12-31",
-        ],
-    )
-
-    test_cutoff_date = pipeline_config.get(
-        "temporal_holdout_test_cutoff",
-        "2022-12-31",
-    )
-
-    supervised_table = gpd.read_file(
-        supervised_gpkg_path,
-        layer="supervised_grid_table_weather",
-    )
-
-    classification_grid, classification_metrics = (
-        run_supervised_temporal_holdout_classification(
-            supervised_table=supervised_table,
-            train_cutoff_dates=train_cutoff_dates,
-            test_cutoff_date=test_cutoff_date,
-            target_column="future_high_event_flag",
-            future_count_column="future_event_count",
-        )
-    )
-
-    regression_grid, regression_metrics = (
-        run_supervised_temporal_holdout_count_regression(
-            supervised_table=supervised_table,
-            train_cutoff_dates=train_cutoff_dates,
-            test_cutoff_date=test_cutoff_date,
-            target_count_column="future_event_count",
-        )
-    )
-
-    save_gpkg(
-        classification_grid,
-        output_path=classification_output_path,
-        layer="temporal_holdout_classification_grid",
-    )
-
-    save_gpkg(
-        regression_grid,
-        output_path=regression_output_path,
-        layer="temporal_holdout_regression_grid",
-    )
-
-    classification_metrics_output_path.parent.mkdir(parents=True, exist_ok=True)
-    regression_metrics_output_path.parent.mkdir(parents=True, exist_ok=True)
-
-    classification_metrics.to_csv(
-        classification_metrics_output_path,
-        index=False,
-    )
-
-    regression_metrics.to_csv(
-        regression_metrics_output_path,
-        index=False,
-    )
-
-    print(f"\nSaved temporal holdout classification grid: {classification_output_path}")
-    print(f"Saved temporal holdout regression grid: {regression_output_path}")
-    print(f"Saved temporal holdout classification metrics: {classification_metrics_output_path}")
-    print(f"Saved temporal holdout regression metrics: {regression_metrics_output_path}")
-
-def run_add_weather_to_supervised_table(config_path: str | Path) -> None:
-    """
-    Add city-level weather features to the supervised grid table.
+    Core includes download, normalization, risk grid construction, and temporal
+    baseline evaluation. Optional weather, auxiliary events, and ablation
+    experiments live under urbanriskkit.experimental.
     """
     config = load_city_config(config_path)
+    validate_city_config(config)
 
-    pipeline_config = config.get("pipeline", {})
-    weather_config = config["weather"]["daily_summaries"]
-
-    supervised_gpkg_input_path = Path(
-        pipeline_config.get(
-            "supervised_gpkg",
-            "data_processed/san_francisco/sf_supervised_grid_table.gpkg",
-        )
-    )
-
-    supervised_csv_input_path = Path(
-        pipeline_config.get(
-            "supervised_csv",
-            "outputs/reports/sf_supervised_grid_table.csv",
-        )
-    )
-
-    weather_supervised_gpkg_output_path = Path(
-        pipeline_config.get(
-            "weather_supervised_gpkg",
-            "data_processed/san_francisco/sf_supervised_grid_table_weather.gpkg",
-        )
-    )
-
-    weather_supervised_csv_output_path = Path(
-        pipeline_config.get(
-            "weather_supervised_csv",
-            "outputs/reports/sf_supervised_grid_table_weather.csv",
-        )
-    )
-
-    supervised_grid = gpd.read_file(
-        supervised_gpkg_input_path,
-        layer="supervised_grid_table",
-    )
-
-    weather = load_daily_weather(weather_config)
-
-    cutoff_dates = (
-        pd.to_datetime(supervised_grid["cutoff_date"], errors="coerce")
-        .dropna()
-        .drop_duplicates()
-        .sort_values()
-        .tolist()
-    )
-
-    weather_features = build_weather_features_by_cutoff(
-        weather=weather,
-        cutoff_dates=cutoff_dates,
-    )
-
-    supervised_grid_weather = add_weather_features_to_supervised_table(
-        supervised_table=supervised_grid,
-        weather_features=weather_features,
-    )
-
-    supervised_grid_weather["cutoff_date_str"] = (
-        pd.to_datetime(supervised_grid_weather["cutoff_date"], errors="coerce")
-        .dt.strftime("%Y-%m-%d")
-    )
-
-    supervised_grid_weather = gpd.GeoDataFrame(
-        supervised_grid_weather,
-        geometry="geometry",
-        crs=supervised_grid.crs,
-    )
-
-    save_gpkg(
-        supervised_grid_weather,
-        output_path=weather_supervised_gpkg_output_path,
-        layer="supervised_grid_table_weather",
-    )
-
-    weather_supervised_csv_output_path.parent.mkdir(
-        parents=True,
-        exist_ok=True,
-    )
-
-    pd.DataFrame(
-        supervised_grid_weather.drop(columns="geometry")
-    ).to_csv(
-        weather_supervised_csv_output_path,
-        index=False,
-    )
-
-    print("\nWeather supervised table QA")
-    print(f"Rows: {len(supervised_grid_weather):,}")
-    print(f"Columns: {len(supervised_grid_weather.columns):,}")
-    print(f"Cutoffs: {supervised_grid_weather['cutoff_date'].nunique():,}")
-
-    weather_columns = [
-        column for column in supervised_grid_weather.columns
-        if column.startswith("precip_")
-        or column.startswith("rain_")
-        or column.startswith("days_since_last_precip")
-        or column.startswith("days_since_last_heavy_precip")
-        or column.startswith("tmax_")
-        or column.startswith("tmin_")
-        or column.startswith("tavg_")
-        or column.startswith("fog_")
-        or column.startswith("thunder_")
-    ]
-
-    print("\nWeather columns added")
-    print(weather_columns)
-
-    print("\nWeather feature summary by cutoff")
-    print(
-        supervised_grid_weather[
-            ["cutoff_date"] + weather_columns
-        ]
-        .drop_duplicates("cutoff_date")
-        .sort_values("cutoff_date")
-    )
-
-    print(f"\nSaved weather supervised GeoPackage: {weather_supervised_gpkg_output_path}")
-    print(f"Saved weather supervised CSV: {weather_supervised_csv_output_path}")
+    run_download(config_path, overwrite=overwrite)
+    run_process_intermediate(config_path)
+    run_build_grid(config_path)
+    run_temporal_baseline_evaluation(config_path)
