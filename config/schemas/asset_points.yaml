@@ -1,0 +1,23 @@
+name: asset_points
+geometry_types: [Point, MultiPoint]
+columns:
+  asset_id:
+    dtype: string
+    nullable: false
+    coerce: true
+  asset_type:
+    dtype: string
+    nullable: true
+    coerce: true
+  source_city:
+    dtype: string
+    nullable: false
+    coerce: true
+  source_dataset:
+    dtype: string
+    nullable: false
+    coerce: true
+  geometry:
+    dtype: geometry
+    nullable: false
+

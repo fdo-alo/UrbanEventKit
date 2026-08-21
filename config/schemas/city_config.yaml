@@ -1,0 +1,31 @@
+name: city_config
+required_top_level:
+  - city
+  - default_crs
+  - analysis_crs
+  - boundary
+  - datasets
+  - pipeline
+required_boundary_keys:
+  - local_path
+  - format
+  - schema
+  - geometry
+required_dataset_keys:
+  - local_path
+  - format
+  - schema
+  - geometry
+  - source_city
+  - source_dataset
+required_pipeline_roles:
+  - events
+  - assets
+supported_formats:
+  - csv
+  - geojson
+  - gpkg
+supported_geometry_strategies:
+  - existing_geometry
+  - coordinate_columns
+

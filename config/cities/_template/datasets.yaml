@@ -1,0 +1,64 @@
+city: city_slug
+display_name: City Name
+default_crs: EPSG:4326
+analysis_crs: EPSG:32614
+
+boundary:
+  schema: boundary
+  local_path: data_raw/city_slug/boundary.geojson
+  format: geojson
+  geometry:
+    type: existing_geometry
+    crs: EPSG:4326
+
+datasets:
+  drainage_assets:
+    local_path: data_raw/city_slug/drainage_assets.csv
+    format: csv
+    schema: asset_points
+    source_city: city_slug
+    source_dataset: drainage_assets_source
+    geometry:
+      type: coordinate_columns
+      longitude_column: longitude
+      latitude_column: latitude
+      crs: EPSG:4326
+    column_map:
+      source_asset_id: asset_id
+      source_asset_type: asset_type
+    value_map:
+      asset_type:
+        source_drain_category: storm_drain
+
+  risk_reports:
+    local_path: data_raw/city_slug/risk_reports.csv
+    format: csv
+    schema: risk_events
+    source_city: city_slug
+    source_dataset: risk_reports_source
+    geometry:
+      type: coordinate_columns
+      longitude_column: longitude
+      latitude_column: latitude
+      crs: EPSG:4326
+    column_map:
+      source_event_id: event_id
+      source_event_date: event_date
+      source_event_type: event_type
+    value_map:
+      event_type:
+        source_flood_category: flooding
+    date_columns:
+      - event_date
+
+pipeline:
+  dataset_roles:
+    events: risk_reports
+    assets: drainage_assets
+  cell_size: 500
+  event_date_column: event_date
+  intermediate_gpkg: data_intermediate/city_slug/intermediate.gpkg
+  processed_gpkg: data_processed/city_slug/risk_grid.gpkg
+  temporal_baseline_gpkg: data_processed/city_slug/temporal_baseline.gpkg
+  temporal_baseline_csv: outputs/reports/city_slug/temporal_baseline.csv
+

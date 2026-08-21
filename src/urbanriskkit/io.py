@@ -21,8 +21,17 @@ def load_dataset(dataset_config: dict):
     raise ValueError(f"Unsupported dataset format: {file_format}")
 
 def download_dataset(dataset_config: dict, overwrite: bool = False):
-    url = dataset_config["source_url"]
     local_path = Path(dataset_config["local_path"])
+
+    if "source_url" not in dataset_config:
+        if not local_path.exists():
+            raise FileNotFoundError(
+                f"Local dataset does not exist and has no source_url: {local_path}"
+            )
+        print(f"Using local dataset: {local_path}")
+        return local_path
+
+    url = dataset_config["source_url"]
 
     local_path.parent.mkdir(parents=True, exist_ok=True)
 

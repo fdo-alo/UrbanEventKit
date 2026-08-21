@@ -1,76 +1,63 @@
-# =========================
-# IDE / JetBrains
-# =========================
+# IDEs, editors, and local agent metadata
 .idea/
-!.idea/.gitignore
+.vscode/
+.agents/
+.codex/
+*.code-workspace
+*.sublime-project
+*.sublime-workspace
 
-# Default ignored files
-/shelf/
-/workspace.xml
-
-# Editor-based HTTP Client requests
-/httpRequests/
-
-# =========================
-# Python
-# =========================
+# Python bytecode and tool caches
 __pycache__/
 *.py[cod]
-*.pyo
-*.pyd
-*.so
-
-.python-version
+*$py.class
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.hypothesis/
+.tox/
+.nox/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
 
-# Virtual environments
+# Virtual environments and local Python configuration
 .venv/
 venv/
 env/
 ENV/
 .conda/
 conda-meta/
+.python-version
 
-# Jupyter
+# Packaging and generated metadata
+build/
+dist/
+*.egg-info/
+pip-wheel-metadata/
+
+# Jupyter-generated state
 .ipynb_checkpoints/
+.jupyter/
 
-# =========================
-# Environment / secrets
-# =========================
+# Environment variables, credentials, and local secrets
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+credentials.json
 
-# =========================
-# Data folders
-# =========================
+# Downloaded, intermediate, and processed datasets
 data_raw/
 data_intermediate/
 data_processed/
 
-# Optional large/local outputs
-outputs/geopackage/
-outputs/maps/
-outputs/reports/
-outputs/tmp/
-outputs/cache/
+# Pipeline and experiment outputs
+outputs/
 
-# Keep folder structure if you add .gitkeep files
-!data_raw/.gitkeep
-!data_intermediate/.gitkeep
-!data_processed/.gitkeep
-!outputs/.gitkeep
-!outputs/geopackage/.gitkeep
-!outputs/maps/.gitkeep
-!outputs/reports/.gitkeep
-
-# =========================
-# GIS / Geospatial files
-# =========================
+# Common geospatial datasets and generated artifacts
 *.gpkg
 *.shp
 *.shx
@@ -88,16 +75,7 @@ outputs/cache/
 *.sqlite
 *.sqlite3
 
-# QGIS project backups / temp
-*.qgz~
-*.qgs~
-*.qgd
-*.qgd-wal
-*.qgd-shm
-
-# =========================
-# Large tabular files
-# =========================
+# Large tabular datasets
 *.csv
 *.tsv
 *.parquet
@@ -106,25 +84,29 @@ outputs/cache/
 *.xlsx
 *.xls
 
-# Allow small metadata/config examples if needed
-!config/*.yaml
-!config/*.yml
-!config/*.json
-!README.md
+# QGIS temporary and backup files
+*.qgz~
+*.qgs~
+*.qgd
+*.qgd-wal
+*.qgd-shm
 
-# =========================
-# Logs / temporary files
-# =========================
+# Logs, temporary files, and local scratch work
 temp.py
+tmp/
+temp/
 *.log
 *.tmp
 *.temp
-.DS_Store
-Thumbs.db
+*.bak
+*.swp
+*.swo
+*~
 
-# =========================
-# Build / packaging
-# =========================
-build/
-dist/
-*.egg-info/
+# Operating-system metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/

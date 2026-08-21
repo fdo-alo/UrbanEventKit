@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import geopandas as gpd
 import pandas as pd
+from shapely.geometry import Point
+
+from urbanriskkit.schemas import load_schema
 
 
 def apply_column_map(
@@ -65,8 +68,89 @@ def normalize_dates(
     return df
 
 
+def apply_value_map(
+    df: pd.DataFrame | gpd.GeoDataFrame,
+    value_map: dict[str, dict] | None,
+) -> pd.DataFrame | gpd.GeoDataFrame:
+    """Map source category values after columns have canonical names."""
+    if not value_map:
+        return df
+
+    df = df.copy()
+
+    for column, mapping in value_map.items():
+        if column not in df.columns:
+            raise ValueError(f"Value map references missing column: {column}")
+        df[column] = df[column].replace(mapping)
+
+    return df
+
+
+def build_geometry(
+    df: pd.DataFrame | gpd.GeoDataFrame,
+    geometry_config: dict,
+) -> gpd.GeoDataFrame:
+    """Create or select geometry using the configured strategy."""
+    strategy = geometry_config.get("type", "existing_geometry")
+    crs = geometry_config.get("crs")
+
+    if strategy == "existing_geometry":
+        if not isinstance(df, gpd.GeoDataFrame) or "geometry" not in df.columns:
+            raise ValueError(
+                "Geometry strategy 'existing_geometry' requires a geospatial dataset."
+            )
+        result = df.copy()
+        if result.crs is None and crs is not None:
+            result = result.set_crs(crs)
+        return result
+
+    if strategy == "coordinate_columns":
+        longitude_column = geometry_config["longitude_column"]
+        latitude_column = geometry_config["latitude_column"]
+        missing = [
+            column
+            for column in (longitude_column, latitude_column)
+            if column not in df.columns
+        ]
+        if missing:
+            raise ValueError(f"Geometry coordinate columns are missing: {missing}")
+
+        longitude = pd.to_numeric(df[longitude_column], errors="coerce")
+        latitude = pd.to_numeric(df[latitude_column], errors="coerce")
+        geometries = [
+            Point(x, y) if pd.notna(x) and pd.notna(y) else None
+            for x, y in zip(longitude, latitude)
+        ]
+        return gpd.GeoDataFrame(df.copy(), geometry=geometries, crs=crs)
+
+    raise ValueError(f"Unsupported geometry strategy: {strategy}")
+
+
+def coerce_schema_types(
+    df: pd.DataFrame | gpd.GeoDataFrame,
+    schema_name: str,
+) -> pd.DataFrame | gpd.GeoDataFrame:
+    """Coerce configured canonical columns according to their data schema."""
+    df = df.copy()
+    columns = load_schema(schema_name).get("columns", {})
+
+    for column, rules in columns.items():
+        if column not in df.columns or not rules.get("coerce", False):
+            continue
+
+        dtype = rules.get("dtype")
+        if dtype == "string":
+            df[column] = df[column].astype("string")
+        elif dtype == "datetime":
+            df[column] = pd.to_datetime(df[column], errors="coerce")
+        elif dtype in {"integer", "number"}:
+            df[column] = pd.to_numeric(df[column], errors="coerce")
+
+    return df
+
+
 def normalize_dataset(
-    gdf: gpd.GeoDataFrame,
+    gdf: pd.DataFrame | gpd.GeoDataFrame,
     dataset_config: dict,
 ) -> gpd.GeoDataFrame:
     """
@@ -79,6 +163,8 @@ def normalize_dataset(
         dataset_config.get("column_map"),
     )
 
+    gdf = apply_value_map(gdf, dataset_config.get("value_map"))
+
     gdf = add_source_metadata(
         gdf,
         source_city=dataset_config["source_city"],
@@ -87,5 +173,8 @@ def normalize_dataset(
 
     date_columns = dataset_config.get("date_columns", [])
     gdf = normalize_dates(gdf, date_columns)
+
+    gdf = build_geometry(gdf, dataset_config["geometry"])
+    gdf = coerce_schema_types(gdf, dataset_config["schema"])
 
     return gdf

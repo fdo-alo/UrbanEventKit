@@ -4,7 +4,7 @@ from pathlib import Path
 
 import geopandas as gpd
 
-from urbanriskkit.cleaning import normalize_dataset
+from urbanriskkit.cleaning import build_geometry, normalize_dataset
 from urbanriskkit.export import save_gpkg
 from urbanriskkit.features import build_grid_features
 from urbanriskkit.geo_cleaning import prepare_geodataframe
@@ -67,7 +67,7 @@ def run_normalization_test(config_path: str | Path) -> None:
         gdf = load_dataset(dataset_config)
         print(f"Loaded rows: {len(gdf):,}")
         print(f"Original columns: {list(gdf.columns)}")
-        print(f"Original CRS: {gdf.crs}")
+        print(f"Original CRS: {getattr(gdf, 'crs', None)}")
 
         gdf = normalize_dataset(gdf, dataset_config)
         validate_dataset(gdf, dataset_config["schema"])
@@ -82,7 +82,6 @@ def run_process_intermediate(config_path: str | Path) -> None:
     """
     config = load_city_config(config_path)
 
-    source_crs = config["default_crs"]
     analysis_crs = config["analysis_crs"]
     bounds = config.get("bounds")
 
@@ -104,7 +103,10 @@ def run_process_intermediate(config_path: str | Path) -> None:
 
         gdf = prepare_geodataframe(
             gdf,
-            source_crs=source_crs,
+            source_crs=dataset_config["geometry"].get(
+                "crs",
+                config["default_crs"],
+            ),
             analysis_crs=analysis_crs,
             bounds=bounds,
         )
@@ -225,23 +227,8 @@ def load_city_boundary(config: dict) -> gpd.GeoDataFrame:
     if boundary.empty:
         raise ValueError("City boundary filter returned no rows.")
 
-    if boundary.crs is None:
-        raise ValueError("City boundary is missing CRS.")
-
-    if boundary.geometry.isna().any():
-        raise ValueError("City boundary contains null geometries.")
-
-    if boundary.geometry.is_empty.any():
-        raise ValueError("City boundary contains empty geometries.")
-
-    valid_geometry_types = {"Polygon", "MultiPolygon"}
-    geometry_types = set(boundary.geometry.geom_type.unique())
-
-    if not geometry_types.issubset(valid_geometry_types):
-        raise ValueError(
-            f"City boundary must be Polygon or MultiPolygon. "
-            f"Found: {geometry_types}"
-        )
+    boundary = build_geometry(boundary, boundary_config["geometry"])
+    validate_dataset(boundary, boundary_config.get("schema", "boundary"))
 
     return boundary
 

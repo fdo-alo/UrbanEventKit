@@ -10,6 +10,7 @@ bounds:
   maxy: 37.84
 
 boundary:
+  schema: boundary
   source: datasf
   dataset_id: wamw-vt4s
   source_url: "https://data.sfgov.org/resource/wamw-vt4s.geojson?$limit=500000"

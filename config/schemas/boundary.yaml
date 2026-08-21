@@ -1,0 +1,7 @@
+name: boundary
+geometry_types: [Polygon, MultiPolygon]
+columns:
+  geometry:
+    dtype: geometry
+    nullable: false
+

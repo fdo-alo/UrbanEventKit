@@ -15,6 +15,8 @@ CRS settings, and pipeline roles in YAML.
   temporal holdouts, and ablation experiments.
 - `urbanriskkit.pipeline_config` resolves city config, output paths, layers,
   and canonical dataset roles.
+- `config/schemas` defines normalized columns, types, nullability, and allowed
+  geometry types independently from any city's source fields.
 
 ## Core Pipeline
 
@@ -90,6 +92,9 @@ Then configure:
   needed.
 
 The goal is that new cities require YAML changes first, not new pipeline code.
+Use `config/cities/_template/datasets.yaml` as a starting point. CSV point
+datasets can declare `geometry.type: coordinate_columns`, and source category
+values can be normalized with `value_map`.
 
 You can run a city by slug:
 
