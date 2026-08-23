@@ -1,0 +1,183 @@
+from __future__ import annotations
+
+import contextlib
+import io
+import threading
+import traceback
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from urbanriskkit.workflows import WORKFLOW_STEPS, plan_workflow, run_workflow_step
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+@dataclass
+class PipelineJob:
+    id: str
+    city: str
+    config_path: str
+    selected_steps: list[str]
+    planned_steps: list[str]
+    overwrite: bool
+    status: str = "queued"
+    current_step: str | None = None
+    completed_steps: list[str] = field(default_factory=list)
+    progress: int = 0
+    logs: list[str] = field(default_factory=list)
+    error: str | None = None
+    created_at: str = field(default_factory=_now)
+    started_at: str | None = None
+    finished_at: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["current_step_label"] = (
+            WORKFLOW_STEPS[self.current_step].label if self.current_step else None
+        )
+        data["planned_step_labels"] = [
+            WORKFLOW_STEPS[key].label for key in self.planned_steps
+        ]
+        data["logs"] = self.logs[-200:]
+        return data
+
+
+class _LineWriter(io.TextIOBase):
+    def __init__(self, append_line) -> None:
+        self.append_line = append_line
+        self.buffer = ""
+
+    def write(self, text: str) -> int:
+        self.buffer += text
+        while "\n" in self.buffer:
+            line, self.buffer = self.buffer.split("\n", 1)
+            if line.strip():
+                self.append_line(line.rstrip())
+        return len(text)
+
+    def flush(self) -> None:
+        if self.buffer.strip():
+            self.append_line(self.buffer.rstrip())
+        self.buffer = ""
+
+
+class JobManager:
+    def __init__(self, max_workers: int = 1) -> None:
+        self._executor = ThreadPoolExecutor(
+            max_workers=max_workers,
+            thread_name_prefix="urbanriskkit",
+        )
+        self._jobs: dict[str, PipelineJob] = {}
+        self._lock = threading.Lock()
+
+    def create_job(
+        self,
+        *,
+        city: str,
+        config_path: str | Path,
+        selected_steps: list[str],
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        planned_steps = plan_workflow(config_path, selected_steps)
+        job = PipelineJob(
+            id=uuid.uuid4().hex,
+            city=city,
+            config_path=str(config_path),
+            selected_steps=selected_steps,
+            planned_steps=planned_steps,
+            overwrite=overwrite,
+        )
+        with self._lock:
+            self._jobs[job.id] = job
+            self._prune_jobs()
+        self._executor.submit(self._run_job, job.id)
+        return job.to_dict()
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return job.to_dict() if job else None
+
+    def _run_job(self, job_id: str) -> None:
+        self._update(job_id, status="running", started_at=_now())
+        job = self._get(job_id)
+        total = len(job.planned_steps)
+
+        if total == 0:
+            self._append_log(job_id, "All selected stages are already ready.")
+            self._update(job_id, status="completed", progress=100, finished_at=_now())
+            return
+
+        writer = _LineWriter(lambda line: self._append_log(job_id, line))
+        try:
+            with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
+                for index, step_key in enumerate(job.planned_steps):
+                    step = WORKFLOW_STEPS[step_key]
+                    self._update(
+                        job_id,
+                        current_step=step_key,
+                        progress=int(index / total * 100),
+                    )
+                    self._append_log(job_id, f"Starting: {step.label}")
+                    run_workflow_step(
+                        step_key,
+                        job.config_path,
+                        overwrite=job.overwrite,
+                    )
+                    writer.flush()
+                    self._complete_step(job_id, step_key, int((index + 1) / total * 100))
+            self._update(
+                job_id,
+                status="completed",
+                current_step=None,
+                progress=100,
+                finished_at=_now(),
+            )
+        except Exception as exc:
+            writer.flush()
+            self._append_log(job_id, traceback.format_exc())
+            self._update(
+                job_id,
+                status="failed",
+                error=str(exc),
+                finished_at=_now(),
+            )
+
+    def _append_log(self, job_id: str, line: str) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            job.logs.append(line)
+            if len(job.logs) > 500:
+                del job.logs[:-500]
+
+    def _complete_step(self, job_id: str, step_key: str, progress: int) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            job.completed_steps.append(step_key)
+            job.progress = progress
+
+    def _update(self, job_id: str, **changes: Any) -> None:
+        with self._lock:
+            job = self._jobs[job_id]
+            for key, value in changes.items():
+                setattr(job, key, value)
+
+    def _get(self, job_id: str) -> PipelineJob:
+        with self._lock:
+            return self._jobs[job_id]
+
+    def _prune_jobs(self) -> None:
+        completed = [
+            job_id
+            for job_id, job in self._jobs.items()
+            if job.status in {"completed", "failed"}
+        ]
+        for job_id in completed[:-25]:
+            self._jobs.pop(job_id, None)
+

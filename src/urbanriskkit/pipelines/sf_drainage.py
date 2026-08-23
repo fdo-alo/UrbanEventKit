@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import geopandas as gpd
+import pandas as pd
 
 from urbanriskkit.cleaning import build_geometry, normalize_dataset
 from urbanriskkit.export import save_gpkg
@@ -53,6 +54,11 @@ def run_download(config_path: str | Path, overwrite: bool = False) -> None:
     for dataset_name, dataset_config in config["datasets"].items():
         print(f"Downloading dataset: {dataset_name}")
         download_dataset(dataset_config, overwrite=overwrite)
+
+    weather_config = config.get("weather", {}).get("daily_summaries")
+    if weather_config is not None:
+        print("Downloading weather dataset")
+        download_dataset(weather_config, overwrite=overwrite)
 
 
 def run_normalization_test(config_path: str | Path) -> None:
@@ -154,15 +160,20 @@ def run_build_grid(config_path: str | Path) -> None:
     )
     risk_grid_layer = get_pipeline_layer(config, "risk_grid_layer", "risk_grid")
 
-    asset_layer = get_dataset_name(config, "assets")
+    asset_layer = get_dataset_name(config, "assets", required=False)
     event_layer = get_dataset_name(config, "events")
 
-    assets = gpd.read_file(intermediate_path, layer=asset_layer)
+    assets = (
+        gpd.read_file(intermediate_path, layer=asset_layer)
+        if asset_layer is not None
+        else None
+    )
     events = gpd.read_file(intermediate_path, layer=event_layer)
     boundary = load_city_boundary(config)
 
     report_event_dataset_quality(events)
-    report_asset_dataset_quality(assets)
+    if assets is not None:
+        report_asset_dataset_quality(assets)
 
     risk_grid = build_risk_grid(
         events=events,
@@ -179,12 +190,13 @@ def run_build_grid(config_path: str | Path) -> None:
         label=event_layer,
     )
 
-    report_grid_count_coverage(
-        grid=risk_grid,
-        points=assets,
-        count_column="asset_count",
-        label=asset_layer,
-    )
+    if assets is not None and asset_layer is not None:
+        report_grid_count_coverage(
+            grid=risk_grid,
+            points=assets,
+            count_column="asset_count",
+            label=asset_layer,
+        )
 
     risk_grid = build_grid_features(
         grid=risk_grid,
@@ -280,10 +292,14 @@ def run_temporal_baseline_evaluation(config_path: str | Path) -> None:
         ],
     )
 
-    asset_layer = get_dataset_name(config, "assets")
+    asset_layer = get_dataset_name(config, "assets", required=False)
     event_layer = get_dataset_name(config, "events")
 
-    assets = gpd.read_file(intermediate_path, layer=asset_layer)
+    assets = (
+        gpd.read_file(intermediate_path, layer=asset_layer)
+        if asset_layer is not None
+        else None
+    )
     events = gpd.read_file(intermediate_path, layer=event_layer)
     boundary = load_city_boundary(config)
 
@@ -298,16 +314,31 @@ def run_temporal_baseline_evaluation(config_path: str | Path) -> None:
         future_window_months=future_window_months,
     )
 
-    multiple_cutoff_evaluation = evaluate_baseline_multiple_cutoffs(
-        events=events,
-        assets=assets,
-        boundary=boundary,
-        analysis_crs=analysis_crs,
-        cutoff_dates=cutoff_dates,
-        event_date_column=event_date_column,
-        cell_size=cell_size,
-        future_window_months=future_window_months,
-    )
+    main_cutoff = pd.Timestamp(main_cutoff_date)
+    main_cutoff_evaluation = main_evaluation_table.copy()
+    main_cutoff_evaluation["cutoff_date"] = main_cutoff
+    main_cutoff_evaluation["future_window_months"] = future_window_months
+
+    remaining_cutoffs = [
+        cutoff_date
+        for cutoff_date in cutoff_dates
+        if pd.Timestamp(cutoff_date) != main_cutoff
+    ]
+    evaluation_tables = [main_cutoff_evaluation]
+    if remaining_cutoffs:
+        evaluation_tables.append(
+            evaluate_baseline_multiple_cutoffs(
+                events=events,
+                assets=assets,
+                boundary=boundary,
+                analysis_crs=analysis_crs,
+                cutoff_dates=remaining_cutoffs,
+                event_date_column=event_date_column,
+                cell_size=cell_size,
+                future_window_months=future_window_months,
+            )
+        )
+    multiple_cutoff_evaluation = pd.concat(evaluation_tables, ignore_index=True)
 
     save_gpkg(
         evaluated_grid,

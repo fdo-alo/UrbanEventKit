@@ -26,6 +26,36 @@ From the command line:
 python main.py --city san_francisco
 ```
 
+## Local Dashboard
+
+Start the local pipeline dashboard:
+
+```bash
+python main.py
+```
+
+`--web` is also available when an explicit dashboard flag is preferred. The
+core pipeline no longer runs implicitly when `main.py` starts. To run it from
+the terminal instead of the dashboard, use:
+
+```bash
+python main.py --city san_francisco --run-core
+```
+
+Open `http://127.0.0.1:5000` to inspect configured cities, validate and upload
+city YAML files, review generated artifacts, and run one or more workflow
+stages. The dashboard reports filesystem and GeoPackage-layer status without
+loading datasets into a map.
+
+The same status and workflow services are available from the CLI:
+
+```bash
+python main.py --city san_francisco --status
+python main.py --city san_francisco --steps grid baseline
+```
+
+Missing dependencies are added only when their outputs are not ready.
+
 Or directly from Python:
 
 ```python

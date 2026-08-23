@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}{{ city_status.display_name }} | UrbanRiskKit{% endblock %}
+{% block content %}
+<section class="page-heading city-heading">
+  <div>
+    <a class="back-link" href="{{ url_for('index') }}">Cities</a>
+    <h1>{{ city_status.display_name }}</h1>
+    <p>{{ city_status.pipeline_name }} · {{ city_status.feature_profile }}</p>
+  </div>
+  <span class="validation-badge {{ 'valid' if city_status.valid else 'invalid' }}">
+    {{ 'Config valid' if city_status.valid else 'Config incomplete' }}
+  </span>
+</section>
+
+{% if city_status.validation_error %}
+<div class="message message-error">{{ city_status.validation_error }}</div>
+{% endif %}
+
+<section class="status-strip" id="status-strip">
+  {% for stage in city_status.stages %}
+  <div class="status-item" data-stage="{{ stage.key }}">
+    <span class="status-dot status-{{ stage.state }}"></span>
+    <div>
+      <strong>{{ stage.label }}</strong>
+      <span>{{ stage.detail }}</span>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+
+<div class="workspace-grid" data-city="{{ city_status.city }}">
+  <section class="workflow-panel">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Execution</p>
+        <h2>Workflow</h2>
+      </div>
+      <div class="preset-control" role="group" aria-label="Workflow presets">
+        {% for preset, step_keys in presets.items() %}
+        <button type="button" data-preset='{{ step_keys|tojson }}'>{{ preset|title }}</button>
+        {% endfor %}
+      </div>
+    </div>
+
+    <form id="workflow-form">
+      <div class="workflow-list">
+        {% for step in workflow_steps %}
+        {% set stage = city_status.stages|selectattr('key', 'equalto', step.key)|first %}
+        {% set step_enabled = step.key in city_status.runnable_steps %}
+        <label class="check-row">
+          <input type="checkbox" name="steps" value="{{ step.key }}" {% if not step_enabled %}disabled{% endif %}>
+          <span class="check-content">
+            <span class="check-title">
+              {{ step.label }}
+              {% if stage and stage.state == 'ready' %}<span class="ready-label">Ready</span>{% endif %}
+            </span>
+            <span class="check-description">{{ step.description }}</span>
+          </span>
+        </label>
+        {% endfor %}
+      </div>
+      <div class="workflow-actions">
+        <label class="check-row compact-check">
+          <input id="overwrite-input" type="checkbox">
+          <span>Overwrite downloads</span>
+        </label>
+        <button class="button button-primary" type="submit" {% if not city_status.runnable_steps %}disabled{% endif %}>Run selected</button>
+      </div>
+    </form>
+
+    <div id="job-panel" class="job-panel" hidden>
+      <div class="job-header">
+        <div>
+          <span id="job-state">Queued</span>
+          <strong id="job-step"></strong>
+        </div>
+        <span id="job-percent">0%</span>
+      </div>
+      <div class="progress-track"><div id="job-progress" class="progress-value"></div></div>
+      <pre id="job-logs" class="job-logs"></pre>
+    </div>
+    <div id="workflow-error" class="message message-error" hidden></div>
+  </section>
+
+  <section class="outputs-panel">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Filesystem</p>
+        <h2>Artifacts</h2>
+      </div>
+      <button class="button button-small" type="button" data-refresh-status>Refresh</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Artifact</th><th>Status</th><th>Size</th><th></th></tr>
+        </thead>
+        <tbody id="artifact-table">
+          {% for artifact in city_status.outputs %}
+          <tr>
+            <td>
+              <strong>{{ artifact.label }}</strong>
+              <code title="{{ artifact.path }}">{{ artifact.path }}</code>
+            </td>
+            <td><span class="file-state {{ 'available' if artifact.exists else 'missing' }}">{{ 'Available' if artifact.exists else 'Missing' }}</span></td>
+            <td>{{ artifact.size or '—' }}</td>
+            <td class="artifact-actions">
+              <button class="button button-small" type="button" data-copy-path="{{ artifact.path }}">Copy path</button>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endblock %}

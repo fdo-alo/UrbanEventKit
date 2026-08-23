@@ -1,0 +1,49 @@
+name: area_covariates
+geometry_types: [Polygon, MultiPolygon]
+columns:
+  area_id:
+    dtype: string
+    nullable: false
+    unique: true
+    coerce: true
+  borough:
+    dtype: string
+    nullable: true
+    coerce: true
+    required: false
+  neighborhood:
+    dtype: string
+    nullable: true
+    coerce: true
+    required: false
+  population:
+    dtype: number
+    nullable: true
+    coerce: true
+    required: false
+  infrastructure_length_m:
+    dtype: number
+    nullable: true
+    coerce: true
+    required: false
+  infrastructure_m_per_capita:
+    dtype: number
+    nullable: true
+    coerce: true
+    required: false
+  coverage_class:
+    dtype: integer
+    nullable: true
+    coerce: true
+    required: false
+  source_city:
+    dtype: string
+    nullable: false
+    coerce: true
+  source_dataset:
+    dtype: string
+    nullable: false
+    coerce: true
+  geometry:
+    dtype: geometry
+    nullable: false

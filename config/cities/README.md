@@ -23,6 +23,21 @@ pipeline:
     assets: <asset_points_dataset_key>
 ```
 
+Cities without a verified point asset inventory may use an event-only profile:
+
+```yaml
+pipeline:
+  feature_profile: event_only
+  dataset_roles:
+    events: <risk_events_dataset_key>
+    assets: null
+  enabled_workflows: [download, intermediate, grid, baseline]
+```
+
+Event-only grids omit asset counts, densities, and event-per-asset features.
+`enabled_workflows` keeps unsupported modeling or experiment stages disabled in
+the dashboard.
+
 Optional role:
 
 ```yaml
@@ -71,3 +86,10 @@ value_map:
 
 A dataset without `source_url` is treated as a local input and must already
 exist at `local_path`.
+
+## Draft configs
+
+Use `status: draft` plus a concise `draft_reason` when sources are documented
+but the city cannot run safely yet. The dashboard will list the city as an
+incomplete configuration and will block workflow execution until the draft
+marker is removed.

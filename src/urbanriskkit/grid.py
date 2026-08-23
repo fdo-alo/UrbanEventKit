@@ -107,13 +107,13 @@ def count_points_in_grid(
 
 def build_risk_grid(
     events: gpd.GeoDataFrame,
-    assets: gpd.GeoDataFrame,
+    assets: gpd.GeoDataFrame | None,
     boundary: gpd.GeoDataFrame,
     analysis_crs: str,
     cell_size: float = 500,
 ) -> gpd.GeoDataFrame:
     """
-    Build the first UrbanRiskKit risk grid using event and asset counts.
+    Build a risk grid using event counts and optional asset counts.
     """
     grid = create_grid_from_boundary(
         boundary=boundary,
@@ -128,19 +128,20 @@ def build_risk_grid(
         count_column="event_count",
     )
 
-    grid = count_points_in_grid(
-        grid,
-        assets,
-        count_column="asset_count",
-    )
+    if assets is not None:
+        grid = count_points_in_grid(
+            grid,
+            assets,
+            count_column="asset_count",
+        )
 
-    grid["event_per_asset"] = np.where(
-        grid["asset_count"] > 0,
-        grid["event_count"] / grid["asset_count"],
-        0.0,
-    )
+        grid["event_per_asset"] = np.where(
+            grid["asset_count"] > 0,
+            grid["event_count"] / grid["asset_count"],
+            0.0,
+        )
 
-    grid["event_per_asset"] = grid["event_per_asset"].astype(float)
+        grid["event_per_asset"] = grid["event_per_asset"].astype(float)
 
     return grid
 

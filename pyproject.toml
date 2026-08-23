@@ -10,8 +10,12 @@ dependencies = [
     "pyproj",
     "scikit-learn",
     "pyyaml",
-    "matplotlib"
+    "matplotlib",
+    "flask"
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"urbanriskkit.dashboard" = ["templates/*.html", "static/*"]

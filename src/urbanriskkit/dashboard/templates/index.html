@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Cities | UrbanRiskKit{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">Workspace</p>
+    <h1>Cities</h1>
+  </div>
+  <div class="summary-count">{{ cities|length }} configured</div>
+</section>
+
+{% if cities %}
+<section class="city-grid" aria-label="Configured cities">
+  {% for city in cities %}
+  <a class="city-card" href="{{ url_for('city_detail', city=city.slug) }}">
+    <div class="city-card-header">
+      <div>
+        <h2>{{ city.display_name }}</h2>
+        <p>{{ city.pipeline_name }}</p>
+      </div>
+      <span class="status-dot status-{{ 'error' if not city.valid else 'ready' }}"></span>
+    </div>
+    <div class="city-card-footer">
+      <span>{{ city.status_label }}</span>
+      <span>{{ city.ready_count }} / {{ city.stage_count }} ready</span>
+    </div>
+  </a>
+  {% endfor %}
+</section>
+{% else %}
+<section class="empty-state">
+  <h2>No city configurations</h2>
+  <button class="button button-primary" type="button" data-open-upload>Upload city YAML</button>
+</section>
+{% endif %}
+{% endblock %}
+

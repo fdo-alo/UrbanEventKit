@@ -6,8 +6,12 @@ from copy import deepcopy
 import pandas as pd
 
 from urbanriskkit.cleaning import normalize_dataset
-from urbanriskkit.pipeline_config import load_city_config
-from urbanriskkit.validation import validate_city_config, validate_dataset
+from urbanriskkit.pipeline_config import get_dataset_name, load_city_config
+from urbanriskkit.validation import (
+    validate_city_config,
+    validate_dataset,
+    validate_source_config,
+)
 
 
 class SchemaNormalizationTests(unittest.TestCase):
@@ -55,6 +59,43 @@ class SchemaNormalizationTests(unittest.TestCase):
         )
         validate_city_config(config)
 
+    def test_row_filters_and_cleanup_use_source_then_canonical_columns(self) -> None:
+        source = pd.DataFrame(
+            {
+                "id_reporte": ["R-1", "R-1", "R-2", "R-3"],
+                "fecha": ["2024-01-01"] * 4,
+                "clasificacion": ["Drenaje", "Drenaje", "Drenaje", "Agua"],
+                "reporte": ["Obstruido", "Obstruido", None, "Fuga"],
+                "longitud": [-99.1] * 4,
+                "latitud": [19.4] * 4,
+            }
+        )
+        config = {
+            "schema": "risk_events",
+            "source_city": "mexico_city",
+            "source_dataset": "reports",
+            "row_filters": [{"column": "clasificacion", "equals": "Drenaje"}],
+            "column_map": {
+                "id_reporte": "event_id",
+                "fecha": "event_date",
+                "reporte": "event_type",
+            },
+            "drop_missing": ["event_type"],
+            "drop_duplicates": ["event_id"],
+            "date_columns": ["event_date"],
+            "geometry": {
+                "type": "coordinate_columns",
+                "longitude_column": "longitud",
+                "latitude_column": "latitud",
+                "crs": "EPSG:4326",
+            },
+        }
+
+        normalized = normalize_dataset(source, config)
+
+        self.assertEqual(normalized.event_id.tolist(), ["R-1"])
+        validate_dataset(normalized, "risk_events")
+
     def test_city_contract_requires_explicit_core_roles(self) -> None:
         config = load_city_config(
             "config/cities/san_francisco/datasets.yaml"
@@ -64,6 +105,18 @@ class SchemaNormalizationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "dataset_roles"):
             validate_city_config(config)
+
+    def test_explicit_null_role_does_not_use_san_francisco_fallback(self) -> None:
+        config = load_city_config("config/cities/mexico_city/datasets.yaml")
+
+        self.assertIsNone(get_dataset_name(config, "assets", required=False))
+        with self.assertRaisesRegex(ValueError, "explicitly disabled"):
+            get_dataset_name(config, "assets")
+
+    def test_draft_city_sources_can_be_processed(self) -> None:
+        config = load_city_config("config/cities/mexico_city/datasets.yaml")
+
+        validate_source_config(config)
 
 
 if __name__ == "__main__":

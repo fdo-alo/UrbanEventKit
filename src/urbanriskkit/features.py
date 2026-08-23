@@ -16,8 +16,8 @@ def add_grid_area_features(
     """
     Add area-based features to a projected grid.
 
-    The grid must use a projected CRS. EPSG:7131 uses US survey feet,
-    so area conversion is handled explicitly for square kilometers.
+    The grid must use a projected CRS. Its axis conversion factor is used to
+    convert native square units to square kilometers.
     """
     grid = grid.copy()
 
@@ -27,9 +27,12 @@ def add_grid_area_features(
     grid["area_raw"] = grid.geometry.area
 
     if area_unit == "sq_km":
-        # EPSG:7131 is in US survey feet. 1 ft = 0.3048006096 meters.
-        square_feet_to_square_km = (0.3048006096 ** 2) / 1_000_000
-        grid["area_sq_km"] = grid["area_raw"] * square_feet_to_square_km
+        if not grid.crs.is_projected:
+            raise ValueError("Grid must use a projected CRS to calculate area.")
+        meters_per_unit = grid.crs.axis_info[0].unit_conversion_factor
+        grid["area_sq_km"] = (
+            grid["area_raw"] * (meters_per_unit ** 2) / 1_000_000
+        )
     elif area_unit == "raw":
         grid["area"] = grid["area_raw"]
     else:
@@ -49,11 +52,7 @@ def add_density_features(
     """
     grid = grid.copy()
 
-    required_columns = [
-        event_count_column,
-        asset_count_column,
-        area_column,
-    ]
+    required_columns = [event_count_column, area_column]
 
     missing_columns = [
         column for column in required_columns
@@ -71,21 +70,21 @@ def add_density_features(
         0.0,
     )
 
-    grid["asset_density"] = np.where(
-        grid[area_column] > 0,
-        grid[asset_count_column] / grid[area_column],
-        0.0,
-    )
-
-    grid["event_per_asset"] = np.where(
-        grid[asset_count_column] > 0,
-        grid[event_count_column] / grid[asset_count_column],
-        0.0,
-    )
-
     grid["event_density"] = grid["event_density"].astype(float)
-    grid["asset_density"] = grid["asset_density"].astype(float)
-    grid["event_per_asset"] = grid["event_per_asset"].astype(float)
+
+    if asset_count_column in grid.columns:
+        grid["asset_density"] = np.where(
+            grid[area_column] > 0,
+            grid[asset_count_column] / grid[area_column],
+            0.0,
+        )
+        grid["event_per_asset"] = np.where(
+            grid[asset_count_column] > 0,
+            grid[event_count_column] / grid[asset_count_column],
+            0.0,
+        )
+        grid["asset_density"] = grid["asset_density"].astype(float)
+        grid["event_per_asset"] = grid["event_per_asset"].astype(float)
 
     return grid
 
@@ -284,7 +283,6 @@ def add_baseline_risk_score(
         "event_count",
         "event_count_1y",
         "event_count_3y",
-        "event_per_asset",
         "days_since_last_event",
         "days_per_recent_event_1y",
         "days_per_recent_event_3y",
@@ -303,8 +301,6 @@ def add_baseline_risk_score(
     grid["score_event_total"] = min_max_scale(grid["event_count"])
     grid["score_event_1y"] = min_max_scale(grid["event_count_1y"])
     grid["score_event_3y"] = min_max_scale(grid["event_count_3y"])
-    grid["score_event_per_asset"] = min_max_scale(grid["event_per_asset"])
-
     grid["score_recency"] = inverse_min_max_scale(
         grid["days_since_last_event"].fillna(
             grid["days_since_last_event"].max()
@@ -319,15 +315,22 @@ def add_baseline_risk_score(
         grid["days_per_recent_event_3y"]
     )
 
-    grid["risk_score_baseline"] = (
-            0.25 * grid["score_event_total"]
-            + 0.20 * grid["score_event_3y"]
-            + 0.15 * grid["score_event_1y"]
-            + 0.20 * grid["score_recent_frequency_3y"]
-            + 0.10 * grid["score_recent_frequency_1y"]
-            + 0.05 * grid["score_recency"]
-            + 0.05 * grid["score_event_per_asset"]
-    )
+    weighted_scores = [
+        (0.25, grid["score_event_total"]),
+        (0.20, grid["score_event_3y"]),
+        (0.15, grid["score_event_1y"]),
+        (0.20, grid["score_recent_frequency_3y"]),
+        (0.10, grid["score_recent_frequency_1y"]),
+        (0.05, grid["score_recency"]),
+    ]
+    if "event_per_asset" in grid.columns:
+        grid["score_event_per_asset"] = min_max_scale(grid["event_per_asset"])
+        weighted_scores.append((0.05, grid["score_event_per_asset"]))
+
+    total_weight = sum(weight for weight, _ in weighted_scores)
+    grid["risk_score_baseline"] = sum(
+        weight * score for weight, score in weighted_scores
+    ) / total_weight
 
     grid["risk_score_baseline"] = grid["risk_score_baseline"].astype(float)
 

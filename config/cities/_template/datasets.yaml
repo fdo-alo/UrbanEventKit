@@ -52,6 +52,8 @@ datasets:
       - event_date
 
 pipeline:
+  display_name: Drainage risk
+  feature_profile: events_and_assets
   dataset_roles:
     events: risk_reports
     assets: drainage_assets
@@ -61,4 +63,3 @@ pipeline:
   processed_gpkg: data_processed/city_slug/risk_grid.gpkg
   temporal_baseline_gpkg: data_processed/city_slug/temporal_baseline.gpkg
   temporal_baseline_csv: outputs/reports/city_slug/temporal_baseline.csv
-

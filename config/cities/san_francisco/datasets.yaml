@@ -103,6 +103,8 @@ datasets:
       - closed_date
 
 pipeline:
+  display_name: Drainage risk
+  feature_profile: events_and_assets
   dataset_roles:
     events: sewer_311_events
     assets: stormwater_assets

@@ -205,7 +205,7 @@ def evaluate_top_k_capture(
 
 def evaluate_baseline_temporal_split(
     events: gpd.GeoDataFrame,
-    assets: gpd.GeoDataFrame,
+    assets: gpd.GeoDataFrame | None,
     boundary: gpd.GeoDataFrame,
     analysis_crs: str,
     cutoff_date: str | pd.Timestamp,
@@ -264,7 +264,7 @@ def evaluate_baseline_temporal_split(
 
 def evaluate_baseline_multiple_cutoffs(
     events: gpd.GeoDataFrame,
-    assets: gpd.GeoDataFrame,
+    assets: gpd.GeoDataFrame | None,
     boundary: gpd.GeoDataFrame,
     analysis_crs: str,
     cutoff_dates: list[str | pd.Timestamp],

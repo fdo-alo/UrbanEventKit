@@ -67,7 +67,13 @@ def get_dataset_name(
         **pipeline_config.get("dataset_roles", {}),
     }
 
+    role_is_explicit = role in dataset_roles
     dataset_name = dataset_roles.get(role)
+
+    if role_is_explicit and dataset_name is None:
+        if required:
+            raise ValueError(f"Dataset role '{role}' is explicitly disabled.")
+        return None
 
     if dataset_name is None:
         for key in PIPELINE_ROLE_KEYS.get(role, ()):
@@ -75,7 +81,7 @@ def get_dataset_name(
                 dataset_name = pipeline_config[key]
                 break
 
-    if dataset_name is None:
+    if dataset_name is None and not role_is_explicit:
         dataset_name = DEFAULT_DATASET_ROLES.get(role)
 
     if dataset_name is None:

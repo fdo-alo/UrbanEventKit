@@ -7,6 +7,57 @@ from shapely.geometry import Point
 from urbanriskkit.schemas import load_schema
 
 
+def apply_row_filters(
+    df: pd.DataFrame | gpd.GeoDataFrame,
+    row_filters: list[dict] | None,
+) -> pd.DataFrame | gpd.GeoDataFrame:
+    """Keep rows matching configured source-column values."""
+    if not row_filters:
+        return df
+
+    result = df.copy()
+    for row_filter in row_filters:
+        column = row_filter["column"]
+        if column not in result.columns:
+            raise ValueError(f"Row filter references missing column: {column}")
+
+        if "equals" in row_filter:
+            result = result.loc[result[column] == row_filter["equals"]]
+        elif "in" in row_filter:
+            result = result.loc[result[column].isin(row_filter["in"])]
+        else:
+            raise ValueError(
+                f"Row filter for '{column}' requires 'equals' or 'in'."
+            )
+
+    return result.copy()
+
+
+def apply_row_cleanup(
+    df: pd.DataFrame | gpd.GeoDataFrame,
+    *,
+    drop_missing: list[str] | None = None,
+    drop_duplicates: list[str] | None = None,
+) -> pd.DataFrame | gpd.GeoDataFrame:
+    """Remove unusable or duplicate rows using canonical column names."""
+    result = df.copy()
+    for columns, label in (
+        (drop_missing, "drop_missing"),
+        (drop_duplicates, "drop_duplicates"),
+    ):
+        if not columns:
+            continue
+        missing = [column for column in columns if column not in result.columns]
+        if missing:
+            raise ValueError(f"{label} references missing columns: {missing}")
+
+    if drop_missing:
+        result = result.dropna(subset=drop_missing)
+    if drop_duplicates:
+        result = result.drop_duplicates(subset=drop_duplicates)
+    return result.copy()
+
+
 def apply_column_map(
     df: pd.DataFrame | gpd.GeoDataFrame,
     column_map: dict[str, str] | None,
@@ -158,9 +209,17 @@ def normalize_dataset(
     """
     gdf = gdf.copy()
 
+    gdf = apply_row_filters(gdf, dataset_config.get("row_filters"))
+
     gdf = apply_column_map(
         gdf,
         dataset_config.get("column_map"),
+    )
+
+    gdf = apply_row_cleanup(
+        gdf,
+        drop_missing=dataset_config.get("drop_missing"),
+        drop_duplicates=dataset_config.get("drop_duplicates"),
     )
 
     gdf = apply_value_map(gdf, dataset_config.get("value_map"))

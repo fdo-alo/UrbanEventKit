@@ -11,6 +11,7 @@ DATASET_SCHEMA_NAMES = (
     "asset_points",
     "risk_events",
     "auxiliary_events",
+    "area_covariates",
     "boundary",
 )
 
@@ -160,8 +161,12 @@ def _validate_geometry_config(
             )
 
 
-def validate_config_structure(config: dict) -> None:
+def validate_config_structure(config: dict, *, allow_draft: bool = False) -> None:
     """Validate the common structure shared by every city YAML."""
+    if config.get("status") == "draft" and not allow_draft:
+        reason = config.get("draft_reason", "Configuration is still being verified.")
+        raise ValueError(f"City config is marked as draft: {reason}")
+
     contract = load_schema("city_config")
     missing = [
         key for key in contract["required_top_level"] if key not in config
@@ -177,9 +182,12 @@ def validate_config_structure(config: dict) -> None:
         raise ValueError("City config 'pipeline' must be a mapping.")
 
     dataset_roles = pipeline_config.get("dataset_roles", {})
+    required_roles = list(contract["required_pipeline_roles"])
+    if pipeline_config.get("feature_profile") == "event_only":
+        required_roles = [role for role in required_roles if role != "assets"]
     missing_roles = [
         role
-        for role in contract["required_pipeline_roles"]
+        for role in required_roles
         if role not in dataset_roles
     ]
     if missing_roles:
@@ -229,10 +237,14 @@ def validate_dataset_roles(config: dict) -> None:
     from urbanriskkit.pipeline_config import get_dataset_name
 
     for role, expected_schema in EXPECTED_ROLE_SCHEMAS.items():
+        assets_optional = (
+            role == "assets"
+            and config.get("pipeline", {}).get("feature_profile") == "event_only"
+        )
         dataset_name = get_dataset_name(
             config,
             role,
-            required=role != "auxiliary_events",
+            required=role != "auxiliary_events" and not assets_optional,
         )
         if dataset_name is None:
             continue
@@ -250,3 +262,8 @@ def validate_city_config(config: dict) -> None:
     """Validate city configuration and canonical dataset roles."""
     validate_config_structure(config)
     validate_dataset_roles(config)
+
+
+def validate_source_config(config: dict) -> None:
+    """Validate inputs needed by download and intermediate workflows."""
+    validate_config_structure(config, allow_draft=True)
