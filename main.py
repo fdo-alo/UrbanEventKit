@@ -74,6 +74,25 @@ def parse_args() -> argparse.Namespace:
         choices=tuple(WORKFLOW_STEPS),
         help="Run selected stages, adding only missing dependencies.",
     )
+    parser.add_argument(
+        "--cutoff-start",
+        help="Override the temporal baseline cutoff start (YYYY-MM-DD).",
+    )
+    parser.add_argument(
+        "--cutoff-end",
+        help="Override the temporal baseline cutoff end (YYYY-MM-DD or auto).",
+    )
+    parser.add_argument(
+        "--cutoff-frequency",
+        choices=("monthly", "quarterly", "annual"),
+        help="Override the temporal baseline cutoff frequency.",
+    )
+    parser.add_argument(
+        "--horizons",
+        nargs="+",
+        type=int,
+        help="Override temporal baseline forecast horizons in months.",
+    )
 
     return parser.parse_args()
 
@@ -120,6 +139,21 @@ if __name__ == "__main__":
 
     if args.steps:
         planned_steps = plan_workflow(config_path, args.steps)
+        baseline_options = {
+            key: value
+            for key, value in {
+                "cutoff_start": args.cutoff_start,
+                "cutoff_end": args.cutoff_end,
+                "cutoff_frequency": args.cutoff_frequency,
+                "horizons_months": args.horizons,
+            }.items()
+            if value is not None
+        }
+        if args.horizons:
+            if any(value <= 0 for value in args.horizons):
+                raise SystemExit("--horizons values must be positive integers.")
+            baseline_options["primary_horizon_months"] = min(args.horizons)
+            baseline_options["primary_cutoff"] = "latest"
         print("Workflow plan: " + ", ".join(planned_steps))
         for step_key in planned_steps:
             print(f"\nRunning: {WORKFLOW_STEPS[step_key].label}")
@@ -127,6 +161,7 @@ if __name__ == "__main__":
                 step_key,
                 config_path,
                 overwrite=args.overwrite,
+                options=baseline_options if step_key == "baseline" else None,
             )
         raise SystemExit(0)
 

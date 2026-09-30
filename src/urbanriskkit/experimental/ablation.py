@@ -54,7 +54,7 @@ def run_monthly_ablation_evaluation(config_path: str | Path) -> None:
     monthly_supervised_gpkg = get_pipeline_path(
         config,
         "monthly_supervised_gpkg",
-        "data_processed/san_francisco/sf_monthly_supervised_grid_table_weather.gpkg",
+        f"data_processed/{config.get('city', 'city')}/monthly_supervised_grid_table.gpkg",
     )
 
     train_end_date = pipeline_config.get(
@@ -69,19 +69,17 @@ def run_monthly_ablation_evaluation(config_path: str | Path) -> None:
         )
     )
 
-    output_dir = Path(
-        pipeline_config.get(
-            "ablation_output_dir",
-            "outputs/reports/san_francisco",
-        )
+    output_dir = get_pipeline_path(
+        config,
+        "ablation_output_dir",
+        f"outputs/reports/{config.get('city', 'city')}",
     )
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    gpkg_output_dir = Path(
-        pipeline_config.get(
-            "ablation_gpkg_dir",
-            "data_processed/san_francisco",
-        )
+    gpkg_output_dir = get_pipeline_path(
+        config,
+        "ablation_gpkg_dir",
+        f"data_processed/{config.get('city', 'city')}",
     )
     gpkg_output_dir.mkdir(parents=True, exist_ok=True)
     city_slug = str(config.get("city", "city"))

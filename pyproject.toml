@@ -11,7 +11,8 @@ dependencies = [
     "scikit-learn",
     "pyyaml",
     "matplotlib",
-    "flask"
+    "flask",
+    "requests"
 ]
 
 [tool.setuptools.packages.find]
@@ -19,3 +20,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "urbanriskkit.dashboard" = ["templates/*.html", "static/*"]
+"urbanriskkit" = ["schema_definitions/*.yaml"]

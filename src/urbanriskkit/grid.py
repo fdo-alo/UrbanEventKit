@@ -213,5 +213,10 @@ def create_grid_from_boundary(
     if keep_intersecting:
         boundary_union = boundary.geometry.union_all()
         grid = grid.loc[grid.geometry.intersects(boundary_union)].copy()
+        covered_area = grid.geometry.intersection(boundary_union).area
+        grid["city_coverage_fraction"] = (
+            covered_area / grid.geometry.area
+        ).clip(lower=0.0, upper=1.0)
+        grid["effective_area_raw"] = covered_area
 
     return grid

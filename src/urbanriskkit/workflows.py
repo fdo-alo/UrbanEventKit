@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from urbanriskkit.status import inspect_city_config
 
 
-Runner = Callable[[str | Path, bool], None]
+Runner = Callable[[str | Path, bool, dict[str, Any] | None], None]
 
 
 @dataclass(frozen=True)
@@ -20,37 +20,49 @@ class WorkflowStep:
     experimental: bool = False
 
 
-def _download(config_path: str | Path, overwrite: bool) -> None:
+def _download(
+    config_path: str | Path, overwrite: bool, options: dict | None = None
+) -> None:
     from urbanriskkit.pipelines.core import run_download
 
     run_download(config_path, overwrite=overwrite)
 
 
-def _intermediate(config_path: str | Path, overwrite: bool) -> None:
+def _intermediate(
+    config_path: str | Path, overwrite: bool, options: dict | None = None
+) -> None:
     from urbanriskkit.pipelines.core import run_process_intermediate
 
     run_process_intermediate(config_path)
 
 
-def _grid(config_path: str | Path, overwrite: bool) -> None:
+def _grid(
+    config_path: str | Path, overwrite: bool, options: dict | None = None
+) -> None:
     from urbanriskkit.pipelines.core import run_build_grid
 
     run_build_grid(config_path)
 
 
-def _baseline(config_path: str | Path, overwrite: bool) -> None:
+def _baseline(
+    config_path: str | Path, overwrite: bool, options: dict | None = None
+) -> None:
     from urbanriskkit.pipelines.core import run_temporal_baseline_evaluation
 
-    run_temporal_baseline_evaluation(config_path)
+    run_temporal_baseline_evaluation(config_path, backtest_options=options)
 
 
-def _supervised(config_path: str | Path, overwrite: bool) -> None:
+def _supervised(
+    config_path: str | Path, overwrite: bool, options: dict | None = None
+) -> None:
     from urbanriskkit.pipelines.core import run_build_supervised_table
 
     run_build_supervised_table(config_path)
 
 
-def _monthly(config_path: str | Path, overwrite: bool) -> None:
+def _monthly(
+    config_path: str | Path, overwrite: bool, options: dict | None = None
+) -> None:
     from urbanriskkit.experimental.pipeline_runs import (
         run_build_monthly_weather_supervised_table,
     )
@@ -58,7 +70,9 @@ def _monthly(config_path: str | Path, overwrite: bool) -> None:
     run_build_monthly_weather_supervised_table(config_path)
 
 
-def _monthly_evaluation(config_path: str | Path, overwrite: bool) -> None:
+def _monthly_evaluation(
+    config_path: str | Path, overwrite: bool, options: dict | None = None
+) -> None:
     from urbanriskkit.experimental.pipeline_runs import (
         run_monthly_temporal_holdout_evaluation,
     )
@@ -66,7 +80,9 @@ def _monthly_evaluation(config_path: str | Path, overwrite: bool) -> None:
     run_monthly_temporal_holdout_evaluation(config_path)
 
 
-def _ablation(config_path: str | Path, overwrite: bool) -> None:
+def _ablation(
+    config_path: str | Path, overwrite: bool, options: dict | None = None
+) -> None:
     from urbanriskkit.experimental.ablation import run_monthly_ablation_evaluation
 
     run_monthly_ablation_evaluation(config_path)
@@ -111,7 +127,7 @@ WORKFLOW_STEPS: dict[str, WorkflowStep] = {
     "monthly": WorkflowStep(
         "monthly",
         "Build monthly feature table",
-        "Add monthly, weather, and optional auxiliary-event features.",
+        "Build monthly event features with optional asset, weather, and auxiliary inputs.",
         ("intermediate",),
         _monthly,
         experimental=True,
@@ -127,7 +143,7 @@ WORKFLOW_STEPS: dict[str, WorkflowStep] = {
     "ablation": WorkflowStep(
         "ablation",
         "Run ablation",
-        "Compare base, weather, auxiliary, and interaction feature sets.",
+        "Compare the base model with available optional feature groups.",
         ("monthly",),
         _ablation,
         experimental=True,
@@ -197,10 +213,10 @@ def run_workflow_step(
     config_path: str | Path,
     *,
     overwrite: bool = False,
+    options: dict[str, Any] | None = None,
 ) -> None:
     try:
         step = WORKFLOW_STEPS[step_key]
     except KeyError as exc:
         raise ValueError(f"Unknown workflow step: {step_key}") from exc
-    step.runner(config_path, overwrite)
-
+    step.runner(config_path, overwrite, options)

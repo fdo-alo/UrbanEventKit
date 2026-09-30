@@ -10,7 +10,9 @@ from urbanriskkit.grid import build_risk_grid
 from sklearn.ensemble import (
     GradientBoostingClassifier,
     HistGradientBoostingClassifier,
+    HistGradientBoostingRegressor,
     RandomForestClassifier,
+    RandomForestRegressor,
 )
 
 from sklearn.linear_model import (
@@ -44,6 +46,18 @@ DEFAULT_ML_FEATURE_COLUMNS = [
     "days_per_recent_event_1y",
     "days_per_recent_event_3y",
 ]
+
+
+def temporal_target_end(
+    cutoff_date: str | pd.Timestamp,
+    horizon_months: int,
+) -> pd.Timestamp:
+    """Resolve a forecast target end while preserving month-end semantics."""
+    cutoff = pd.Timestamp(cutoff_date)
+    target_end = cutoff + pd.DateOffset(months=int(horizon_months))
+    if cutoff.is_month_end:
+        target_end = target_end + pd.offsets.MonthEnd(0)
+    return target_end
 
 
 
@@ -92,7 +106,7 @@ def split_events_by_date(
             valid_events[event_date_column] > cutoff_date
         ].copy()
     else:
-        future_end_date = cutoff_date + pd.DateOffset(months=future_window_months)
+        future_end_date = temporal_target_end(cutoff_date, future_window_months)
 
         future_events = valid_events.loc[
             (valid_events[event_date_column] > cutoff_date)
@@ -300,9 +314,99 @@ def evaluate_baseline_multiple_cutoffs(
 
     return pd.concat(rows, ignore_index=True)
 
+
+def build_temporal_cutoffs(
+    start_date: str | pd.Timestamp,
+    end_date: str | pd.Timestamp,
+    frequency: str = "monthly",
+) -> list[pd.Timestamp]:
+    """Build normalized period-end cutoffs for temporal backtests."""
+    frequency_aliases = {
+        "monthly": "ME",
+        "month": "ME",
+        "quarterly": "QE",
+        "quarter": "QE",
+        "annual": "YE",
+        "yearly": "YE",
+        "year": "YE",
+    }
+    normalized_frequency = str(frequency).strip().lower()
+    try:
+        pandas_frequency = frequency_aliases[normalized_frequency]
+    except KeyError as exc:
+        raise ValueError(
+            "cutoff_frequency must be monthly, quarterly, or annual."
+        ) from exc
+
+    start = pd.Timestamp(start_date)
+    end = pd.Timestamp(end_date)
+    if start > end:
+        raise ValueError("cutoff_start must be on or before cutoff_end.")
+
+    return list(pd.date_range(start=start, end=end, freq=pandas_frequency))
+
+
+def build_valid_backtest_scenarios(
+    events: gpd.GeoDataFrame,
+    event_date_column: str,
+    cutoff_dates: list[str | pd.Timestamp],
+    horizons_months: list[int],
+) -> pd.DataFrame:
+    """
+    Return cutoff/horizon combinations whose complete target window is observed.
+
+    A scenario is valid only when events cover both the cutoff and the full
+    future horizon. This prevents absent future months from being interpreted
+    as zero incidents.
+    """
+    if event_date_column not in events.columns:
+        raise ValueError(f"Missing event date column: {event_date_column}")
+
+    event_dates = pd.to_datetime(events[event_date_column], errors="coerce").dropna()
+    if event_dates.empty:
+        raise ValueError("No valid event dates are available for temporal backtests.")
+
+    normalized_horizons = sorted({int(value) for value in horizons_months})
+    if not normalized_horizons or any(value <= 0 for value in normalized_horizons):
+        raise ValueError("horizons_months must contain positive integers.")
+
+    coverage_start = event_dates.min().normalize()
+    coverage_end = event_dates.max().normalize()
+    rows = []
+    for cutoff_value in sorted({pd.Timestamp(value) for value in cutoff_dates}):
+        cutoff = cutoff_value.normalize()
+        if cutoff < coverage_start or cutoff > coverage_end:
+            continue
+        for horizon in normalized_horizons:
+            target_end = temporal_target_end(cutoff, horizon)
+            if target_end > coverage_end:
+                continue
+            rows.append(
+                {
+                    "cutoff_date": cutoff,
+                    "horizon_months": horizon,
+                    "target_start_date": cutoff + pd.Timedelta(days=1),
+                    "target_end_date": target_end,
+                    "event_coverage_start": coverage_start,
+                    "event_coverage_end": coverage_end,
+                }
+            )
+
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "cutoff_date",
+            "horizon_months",
+            "target_start_date",
+            "target_end_date",
+            "event_coverage_start",
+            "event_coverage_end",
+        ],
+    )
+
 def build_supervised_grid_table_for_cutoff(
     events: gpd.GeoDataFrame,
-    assets: gpd.GeoDataFrame,
+    assets: gpd.GeoDataFrame | None,
     boundary: gpd.GeoDataFrame,
     analysis_crs: str,
     cutoff_date: str | pd.Timestamp,
@@ -355,19 +459,26 @@ def build_supervised_grid_table_for_cutoff(
     risk_grid["future_window_months"] = future_window_months
     risk_grid["historical_event_count_total"] = len(historical_events)
     risk_grid["future_event_count_total"] = len(future_events)
-    future_hotspot_threshold = risk_grid["future_event_count"].quantile(0.80)
+    future_hotspot_threshold = ml_high_event_threshold(
+        risk_grid,
+        count_column="future_event_count",
+        quantile=0.80,
+    )
 
     risk_grid["future_high_event_flag"] = (
             risk_grid["future_event_count"] >= future_hotspot_threshold
     ).astype(int)
 
     risk_grid["future_hotspot_threshold"] = float(future_hotspot_threshold)
+    risk_grid["feature_profile"] = (
+        "events_and_assets" if assets is not None else "event_only"
+    )
 
     return risk_grid
 
 def build_supervised_grid_table(
     events: gpd.GeoDataFrame,
-    assets: gpd.GeoDataFrame,
+    assets: gpd.GeoDataFrame | None,
     boundary: gpd.GeoDataFrame,
     analysis_crs: str,
     cutoff_dates: list[str | pd.Timestamp],
@@ -464,7 +575,7 @@ def ml_high_event_threshold(
 
 def build_temporal_ml_dataset(
     events: gpd.GeoDataFrame,
-    assets: gpd.GeoDataFrame,
+    assets: gpd.GeoDataFrame | None,
     boundary: gpd.GeoDataFrame,
     analysis_crs: str,
     cutoff_date: str | pd.Timestamp,
@@ -572,6 +683,7 @@ def train_logistic_regression_classifier() -> Pipeline:
                     max_iter=1000,
                     class_weight="balanced",
                     random_state=123,
+                    solver="liblinear",
                 ),
             ),
         ]
@@ -595,7 +707,7 @@ def train_random_forest_classifier() -> Pipeline:
                     max_features="sqrt",
                     class_weight="balanced",
                     random_state=123,
-                    n_jobs=-1,
+                    n_jobs=1,
                 ),
             ),
         ]
@@ -643,7 +755,7 @@ def evaluate_classifier_predictions(
 
 def run_temporal_ml_classification(
     events: gpd.GeoDataFrame,
-    assets: gpd.GeoDataFrame,
+    assets: gpd.GeoDataFrame | None,
     boundary: gpd.GeoDataFrame,
     analysis_crs: str,
     cutoff_date: str | pd.Timestamp,
@@ -786,6 +898,7 @@ def train_poisson_regressor() -> Pipeline:
                 PoissonRegressor(
                     alpha=1.0,
                     max_iter=1000,
+                    solver="newton-cholesky",
                 ),
             ),
         ]
@@ -810,6 +923,50 @@ def train_tweedie_regressor() -> Pipeline:
                     alpha=1.0,
                     link="log",
                     max_iter=1000,
+                    solver="newton-cholesky",
+                ),
+            ),
+        ]
+    )
+
+
+def train_hist_poisson_regressor() -> Pipeline:
+    """Create a histogram gradient boosting count model with Poisson loss."""
+    return Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            (
+                "model",
+                HistGradientBoostingRegressor(
+                    loss="poisson",
+                    learning_rate=0.05,
+                    max_iter=300,
+                    max_leaf_nodes=15,
+                    min_samples_leaf=20,
+                    l2_regularization=0.1,
+                    random_state=123,
+                ),
+            ),
+        ]
+    )
+
+
+def train_random_forest_poisson_regressor() -> Pipeline:
+    """Create a random forest count model with Poisson split criterion."""
+    return Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            (
+                "model",
+                RandomForestRegressor(
+                    n_estimators=300,
+                    criterion="poisson",
+                    max_depth=6,
+                    min_samples_leaf=20,
+                    min_samples_split=40,
+                    max_features="sqrt",
+                    random_state=123,
+                    n_jobs=1,
                 ),
             ),
         ]
@@ -852,7 +1009,7 @@ def evaluate_regression_predictions(
 
 def run_temporal_ml_count_regression(
     events: gpd.GeoDataFrame,
-    assets: gpd.GeoDataFrame,
+    assets: gpd.GeoDataFrame | None,
     boundary: gpd.GeoDataFrame,
     analysis_crs: str,
     cutoff_date: str | pd.Timestamp,

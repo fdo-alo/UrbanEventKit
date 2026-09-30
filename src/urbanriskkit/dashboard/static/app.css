@@ -15,7 +15,7 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; }
-button, input { font: inherit; letter-spacing: 0; }
+button, input, select { font: inherit; letter-spacing: 0; }
 a { color: inherit; }
 
 .app-header {
@@ -80,7 +80,7 @@ a { color: inherit; }
 .status-partial { background: var(--amber); }
 .status-missing { background: #a6adb3; }
 .status-error { background: var(--red); }
-.validation-badge, .file-state, .ready-label {
+.validation-badge, .file-state, .available-label, .partial-label, .missing-label, .unavailable-label {
   display: inline-flex;
   align-items: center;
   padding: 3px 7px;
@@ -88,8 +88,11 @@ a { color: inherit; }
   font-size: 11px;
   font-weight: 700;
 }
-.validation-badge.valid, .file-state.available, .ready-label { color: #176842; background: #e5f4ec; }
+.validation-badge.valid, .file-state.available, .available-label { color: #176842; background: #e5f4ec; }
 .validation-badge.invalid, .file-state.missing { color: #9e3030; background: #fae8e8; }
+.partial-label { color: #875b16; background: #f8eedb; }
+.missing-label { color: #8a3434; background: #f7e7e7; }
+.unavailable-label { margin-left: 5px; color: #5f6871; background: #e9edef; vertical-align: middle; }
 
 .status-strip {
   display: grid;
@@ -104,6 +107,7 @@ a { color: inherit; }
 .status-item strong, .status-item span { display: block; }
 .status-item strong { font-size: 12px; }
 .status-item div > span { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.status-unavailable { background: #fafbfb; }
 
 .workspace-grid { display: grid; grid-template-columns: minmax(370px, .8fr) minmax(560px, 1.35fr); gap: 18px; align-items: start; }
 .workflow-panel, .outputs-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
@@ -116,12 +120,26 @@ a { color: inherit; }
 .preset-control button:hover { background: #e9eef1; }
 .workflow-list { margin-top: 14px; border-top: 1px solid var(--border); }
 .check-row { min-height: 62px; display: flex; align-items: flex-start; gap: 11px; padding: 12px 2px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.check-row-disabled { cursor: default; }
 .check-row input { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--blue); }
 .check-content, .check-title, .check-description { display: block; }
 .check-content { min-width: 0; }
 .check-title { font-size: 13px; font-weight: 650; }
 .check-description { margin-top: 4px; color: var(--muted); font-size: 12px; line-height: 1.4; }
-.ready-label { margin-left: 5px; vertical-align: middle; }
+.availability-reason { display: block; margin-top: 7px; color: #59636c; font-size: 11px; font-weight: 650; line-height: 1.4; }
+.requirements-heading { display: block; margin-top: 6px; color: var(--muted); font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.requirements-list { margin: 4px 0 0; padding-left: 17px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.available-label, .partial-label, .missing-label { margin-left: 5px; vertical-align: middle; }
+.artifact-summary { display: block; margin-top: 6px; color: #4f5a63; font-size: 11px; line-height: 1.4; }
+.execution-note { display: block; margin-top: 6px; color: #315f7d; font-size: 11px; font-weight: 650; line-height: 1.4; }
+.backtest-options { margin: 14px 0 0; padding: 14px; border: 1px solid var(--border); border-radius: 5px; }
+.backtest-options legend { padding: 0 5px; font-size: 12px; font-weight: 700; }
+.backtest-options > p { margin: 0 0 12px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.option-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.option-grid label, .option-grid span, .option-grid small { display: block; }
+.option-grid span { margin-bottom: 5px; font-size: 11px; font-weight: 650; }
+.option-grid input, .option-grid select { width: 100%; min-height: 34px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+.option-grid small { margin-top: 4px; color: var(--muted); font-size: 10px; }
 .workflow-actions { margin-top: 14px; }
 .compact-check { min-height: auto; padding: 0; border: 0; align-items: center; font-size: 12px; }
 
@@ -170,5 +188,6 @@ td code { margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 10p
   .status-strip { grid-template-columns: 1fr; }
   .status-item { border-right: 0; }
   .workflow-actions { align-items: stretch; flex-direction: column; }
+  .option-grid { grid-template-columns: 1fr; }
   th:first-child { width: 48%; }
 }

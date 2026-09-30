@@ -4,8 +4,17 @@ import pandas as pd
 import requests
 
 
-def load_dataset(dataset_config: dict):
+def resolve_local_path(dataset_config: dict) -> Path:
+    """Resolve a dataset path against the project that owns its city config."""
     path = Path(dataset_config["local_path"])
+    if path.is_absolute():
+        return path
+    project_root = Path(dataset_config.get("_project_root", Path.cwd()))
+    return project_root / path
+
+
+def load_dataset(dataset_config: dict):
+    path = resolve_local_path(dataset_config)
     file_format = dataset_config["format"]
 
     if file_format == "geojson":
@@ -21,7 +30,7 @@ def load_dataset(dataset_config: dict):
     raise ValueError(f"Unsupported dataset format: {file_format}")
 
 def download_dataset(dataset_config: dict, overwrite: bool = False):
-    local_path = Path(dataset_config["local_path"])
+    local_path = resolve_local_path(dataset_config)
 
     if "source_url" not in dataset_config:
         if not local_path.exists():

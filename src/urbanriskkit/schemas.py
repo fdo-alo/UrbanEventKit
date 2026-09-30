@@ -7,7 +7,11 @@ from typing import Any
 import yaml
 
 
-DEFAULT_SCHEMA_ROOT = Path("config/schemas")
+PACKAGE_SCHEMA_ROOT = Path(__file__).resolve().parent / "schema_definitions"
+REPOSITORY_SCHEMA_ROOT = Path(__file__).resolve().parents[2] / "config" / "schemas"
+DEFAULT_SCHEMA_ROOT = (
+    REPOSITORY_SCHEMA_ROOT if REPOSITORY_SCHEMA_ROOT.exists() else PACKAGE_SCHEMA_ROOT
+)
 
 
 @lru_cache(maxsize=None)
@@ -42,4 +46,3 @@ def get_required_columns(schema_name: str) -> list[str]:
         for column_name, rules in columns.items()
         if rules.get("required", True)
     ]
-

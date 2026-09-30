@@ -26,6 +26,7 @@ class PipelineJob:
     selected_steps: list[str]
     planned_steps: list[str]
     overwrite: bool
+    step_options: dict[str, dict[str, Any]] = field(default_factory=dict)
     status: str = "queued"
     current_step: str | None = None
     completed_steps: list[str] = field(default_factory=list)
@@ -83,6 +84,7 @@ class JobManager:
         config_path: str | Path,
         selected_steps: list[str],
         overwrite: bool = False,
+        step_options: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         planned_steps = plan_workflow(config_path, selected_steps)
         job = PipelineJob(
@@ -92,6 +94,7 @@ class JobManager:
             selected_steps=selected_steps,
             planned_steps=planned_steps,
             overwrite=overwrite,
+            step_options=step_options or {},
         )
         with self._lock:
             self._jobs[job.id] = job
@@ -129,6 +132,7 @@ class JobManager:
                         step_key,
                         job.config_path,
                         overwrite=job.overwrite,
+                        options=job.step_options.get(step_key),
                     )
                     writer.flush()
                     self._complete_step(job_id, step_key, int((index + 1) / total * 100))
@@ -180,4 +184,3 @@ class JobManager:
         ]
         for job_id in completed[:-25]:
             self._jobs.pop(job_id, None)
-

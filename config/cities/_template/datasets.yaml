@@ -12,12 +12,12 @@ boundary:
     crs: EPSG:4326
 
 datasets:
-  drainage_assets:
-    local_path: data_raw/city_slug/drainage_assets.csv
+  risk_assets:
+    local_path: data_raw/city_slug/risk_assets.csv
     format: csv
     schema: asset_points
     source_city: city_slug
-    source_dataset: drainage_assets_source
+    source_dataset: risk_assets_source
     geometry:
       type: coordinate_columns
       longitude_column: longitude
@@ -28,7 +28,7 @@ datasets:
       source_asset_type: asset_type
     value_map:
       asset_type:
-        source_drain_category: storm_drain
+        source_asset_category: canonical_asset_type
 
   risk_reports:
     local_path: data_raw/city_slug/risk_reports.csv
@@ -47,19 +47,34 @@ datasets:
       source_event_type: event_type
     value_map:
       event_type:
-        source_flood_category: flooding
+        source_incident_category: canonical_event_type
     date_columns:
       - event_date
 
 pipeline:
-  display_name: Drainage risk
+  display_name: Spatial event risk
   feature_profile: events_and_assets
   dataset_roles:
     events: risk_reports
-    assets: drainage_assets
+    assets: risk_assets
+    # A role may also concatenate normalized yearly/source partitions:
+    # events:
+    #   datasets: [risk_reports_2023, risk_reports_2024]
+    #   operation: concat
   cell_size: 500
   event_date_column: event_date
   intermediate_gpkg: data_intermediate/city_slug/intermediate.gpkg
   processed_gpkg: data_processed/city_slug/risk_grid.gpkg
   temporal_baseline_gpkg: data_processed/city_slug/temporal_baseline.gpkg
   temporal_baseline_csv: outputs/reports/city_slug/temporal_baseline.csv
+  supervised_gpkg: data_processed/city_slug/supervised_grid_table.gpkg
+  supervised_layer: supervised_grid_table
+  supervised_csv: outputs/reports/city_slug/supervised_grid_table.csv
+  supervised_future_window_months: 1
+  temporal_baseline_backtest:
+    cutoff_start: "2020-12-31"
+    cutoff_end: auto
+    cutoff_frequency: monthly
+    horizons_months: [1, 3]
+    primary_cutoff: latest
+    primary_horizon_months: 1

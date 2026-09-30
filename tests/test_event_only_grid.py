@@ -7,7 +7,9 @@ import pandas as pd
 from shapely.geometry import Point, box
 
 from urbanriskkit.features import add_grid_area_features, build_grid_features
+from urbanriskkit.geo_cleaning import filter_by_bounds
 from urbanriskkit.grid import build_risk_grid
+from urbanriskkit.modeling import build_supervised_grid_table_for_cutoff
 
 
 class EventOnlyGridTests(unittest.TestCase):
@@ -50,6 +52,59 @@ class EventOnlyGridTests(unittest.TestCase):
         self.assertNotIn("asset_density", result.columns)
         self.assertNotIn("event_per_asset", result.columns)
         self.assertTrue(result.risk_score_baseline.between(0, 1).all())
+
+    def test_boundary_cells_use_only_city_covered_area_for_density(self) -> None:
+        boundary = gpd.GeoDataFrame(
+            geometry=[box(0, 0, 750, 500)],
+            crs="EPSG:32614",
+        )
+        grid = build_risk_grid(
+            events=gpd.GeoDataFrame(
+                geometry=[Point(625, 250)],
+                crs="EPSG:32614",
+            ),
+            assets=None,
+            boundary=boundary,
+            analysis_crs="EPSG:32614",
+            cell_size=500,
+        )
+        result = add_grid_area_features(grid)
+
+        edge = result.sort_values("city_coverage_fraction").iloc[0]
+        self.assertAlmostEqual(edge["city_coverage_fraction"], 0.5)
+        self.assertAlmostEqual(edge["area_sq_km"], 0.125)
+
+    def test_bounds_are_reprojected_before_filtering(self) -> None:
+        points = gpd.GeoDataFrame(
+            geometry=[Point(-99.13, 19.43), Point(-100.0, 20.0)],
+            crs="EPSG:4326",
+        ).to_crs("EPSG:32614")
+
+        result = filter_by_bounds(
+            points,
+            {"minx": -99.2, "miny": 19.3, "maxx": -99.0, "maxy": 19.5},
+            bounds_crs="EPSG:4326",
+        )
+
+        self.assertEqual(len(result), 1)
+
+    def test_supervised_table_supports_event_only_profile(self) -> None:
+        result = build_supervised_grid_table_for_cutoff(
+            events=self.events,
+            assets=None,
+            boundary=self.boundary,
+            analysis_crs="EPSG:32614",
+            cutoff_date="2023-12-31",
+            future_window_months=1,
+            cell_size=500,
+        )
+
+        self.assertEqual(set(result["feature_profile"]), {"event_only"})
+        self.assertEqual(result["future_event_count"].sum(), 1)
+        self.assertGreater(result["future_high_event_flag"].mean(), 0)
+        self.assertLess(result["future_high_event_flag"].mean(), 1)
+        self.assertGreaterEqual(result["future_hotspot_threshold"].iloc[0], 1)
+        self.assertNotIn("asset_count", result.columns)
 
 
 if __name__ == "__main__":

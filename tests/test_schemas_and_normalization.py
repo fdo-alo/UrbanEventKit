@@ -6,7 +6,11 @@ from copy import deepcopy
 import pandas as pd
 
 from urbanriskkit.cleaning import normalize_dataset
-from urbanriskkit.pipeline_config import get_dataset_name, load_city_config
+from urbanriskkit.pipeline_config import (
+    get_dataset_name,
+    get_dataset_names,
+    load_city_config,
+)
 from urbanriskkit.validation import (
     validate_city_config,
     validate_dataset,
@@ -112,6 +116,28 @@ class SchemaNormalizationTests(unittest.TestCase):
         self.assertIsNone(get_dataset_name(config, "assets", required=False))
         with self.assertRaisesRegex(ValueError, "explicitly disabled"):
             get_dataset_name(config, "assets")
+
+    def test_role_can_compose_multiple_normalized_datasets(self) -> None:
+        config = load_city_config("config/cities/mexico_city/datasets.yaml")
+        config = deepcopy(config)
+        config["pipeline"]["dataset_roles"]["events"] = {
+            "datasets": ["water_reports_historical", "water_reports_current"],
+            "operation": "concat",
+        }
+
+        self.assertEqual(
+            get_dataset_names(config, "events"),
+            ["water_reports_historical", "water_reports_current"],
+        )
+        validate_city_config(config)
+
+    def test_invalid_cell_size_is_rejected_during_config_validation(self) -> None:
+        config = load_city_config("config/cities/mexico_city/datasets.yaml")
+        config = deepcopy(config)
+        config["pipeline"]["cell_size"] = 0
+
+        with self.assertRaisesRegex(ValueError, "cell_size"):
+            validate_city_config(config)
 
     def test_draft_city_sources_can_be_processed(self) -> None:
         config = load_city_config("config/cities/mexico_city/datasets.yaml")

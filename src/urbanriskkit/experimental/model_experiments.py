@@ -2,10 +2,17 @@ import numpy as np
 import pandas as pd
 import geopandas as gpd
 
-from urbanriskkit.modeling import get_available_feature_columns, \
-    train_logistic_regression_classifier, train_random_forest_classifier, train_hist_gradient_boosting_classifier, \
-    train_gradient_boosting_classifier, evaluate_classifier_predictions, train_poisson_regressor, \
-    train_tweedie_regressor, evaluate_regression_predictions
+from urbanriskkit.modeling import (
+    evaluate_classifier_predictions,
+    evaluate_regression_predictions,
+    get_available_feature_columns,
+    train_gradient_boosting_classifier,
+    train_hist_gradient_boosting_classifier,
+    train_hist_poisson_regressor,
+    train_logistic_regression_classifier,
+    train_random_forest_classifier,
+    train_random_forest_poisson_regressor,
+)
 
 BASE_ML_FEATURE_COLUMNS = [
     "event_count",
@@ -150,8 +157,10 @@ def run_monthly_temporal_holdout_classification(
         "gradient_boosting": train_gradient_boosting_classifier(),
     }
 
-    for model in models.values():
+    for model_name, model in models.items():
+        print(f"Training monthly classifier: {model_name}", flush=True)
         model.fit(X_train, y_train)
+        print(f"Completed monthly classifier: {model_name}", flush=True)
 
     metrics_rows = []
 
@@ -278,12 +287,14 @@ def run_monthly_temporal_holdout_count_regression(
     result_grid = test_data.copy()
 
     models = {
-        "poisson_regressor": train_poisson_regressor(),
-        "tweedie_regressor": train_tweedie_regressor(),
+        "hist_poisson_regressor": train_hist_poisson_regressor(),
+        "random_forest_poisson_regressor": train_random_forest_poisson_regressor(),
     }
 
-    for model in models.values():
+    for model_name, model in models.items():
+        print(f"Training monthly regressor: {model_name}", flush=True)
         model.fit(X_train, y_train)
+        print(f"Completed monthly regressor: {model_name}", flush=True)
 
     metrics_rows = []
 

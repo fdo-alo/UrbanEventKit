@@ -23,19 +23,23 @@ from urbanriskkit.modeling import (
     run_supervised_temporal_holdout_count_regression,
 )
 from urbanriskkit.pipeline_config import (
-    get_dataset_name,
     get_pipeline_config,
     get_pipeline_layer,
     get_pipeline_path,
     load_city_config,
 )
 from urbanriskkit.pipelines.core import load_city_boundary
+from urbanriskkit.pipelines.spatial_risk import load_role_layers
 from urbanriskkit.weather import (
     add_weather_features_to_supervised_table,
     build_weather_features_by_cutoff,
     load_daily_weather,
 )
 from urbanriskkit.validation import validate_city_config
+
+
+def _default_path(config: dict, category: str, filename: str) -> str:
+    return f"{category}/{config.get('city', 'city')}/{filename}"
 
 
 def run_add_weather_to_supervised_table(config_path: str | Path) -> None:
@@ -46,24 +50,24 @@ def run_add_weather_to_supervised_table(config_path: str | Path) -> None:
     validate_city_config(config)
 
     pipeline_config = get_pipeline_config(config)
-    weather_config = config["weather"]["daily_summaries"]
+    weather_config = config.get("weather", {}).get("daily_summaries")
 
     supervised_gpkg_input_path = get_pipeline_path(
         config,
         "supervised_gpkg",
-        "data_processed/san_francisco/sf_supervised_grid_table.gpkg",
+        _default_path(config, "data_processed", "supervised_grid_table.gpkg"),
     )
 
     weather_supervised_gpkg_output_path = get_pipeline_path(
         config,
         "weather_supervised_gpkg",
-        "data_processed/san_francisco/sf_supervised_grid_table_weather.gpkg",
+        _default_path(config, "data_processed", "supervised_grid_table_weather.gpkg"),
     )
 
     weather_supervised_csv_output_path = get_pipeline_path(
         config,
         "weather_supervised_csv",
-        "outputs/reports/sf_supervised_grid_table_weather.csv",
+        _default_path(config, "outputs/reports", "supervised_grid_table_weather.csv"),
     )
 
     supervised_grid = gpd.read_file(
@@ -157,31 +161,31 @@ def run_temporal_holdout_evaluation(config_path: str | Path) -> None:
     supervised_gpkg_path = get_pipeline_path(
         config,
         "weather_supervised_gpkg",
-        "data_processed/san_francisco/sf_supervised_grid_table_weather.gpkg",
+        _default_path(config, "data_processed", "supervised_grid_table_weather.gpkg"),
     )
 
     classification_output_path = get_pipeline_path(
         config,
         "temporal_holdout_classification_gpkg",
-        "data_processed/san_francisco/sf_temporal_holdout_classification.gpkg",
+        _default_path(config, "data_processed", "temporal_holdout_classification.gpkg"),
     )
 
     regression_output_path = get_pipeline_path(
         config,
         "temporal_holdout_regression_gpkg",
-        "data_processed/san_francisco/sf_temporal_holdout_regression.gpkg",
+        _default_path(config, "data_processed", "temporal_holdout_regression.gpkg"),
     )
 
     classification_metrics_output_path = get_pipeline_path(
         config,
         "temporal_holdout_classification_csv",
-        "outputs/reports/san_francisco/temporal_holdout_classification_metrics.csv",
+        _default_path(config, "outputs/reports", "temporal_holdout_classification_metrics.csv"),
     )
 
     regression_metrics_output_path = get_pipeline_path(
         config,
         "temporal_holdout_regression_csv",
-        "outputs/reports/san_francisco/temporal_holdout_regression_metrics.csv",
+        _default_path(config, "outputs/reports", "temporal_holdout_regression_metrics.csv"),
     )
 
     train_cutoff_dates = pipeline_config.get(
@@ -274,27 +278,27 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
     validate_city_config(config)
 
     pipeline_config = get_pipeline_config(config)
-    weather_config = config["weather"]["daily_summaries"]
+    weather_config = config.get("weather", {}).get("daily_summaries")
 
     intermediate_gpkg = get_pipeline_path(
         config,
         "intermediate_gpkg",
-        "data_intermediate/san_francisco/sf_drainage_intermediate.gpkg",
+        _default_path(config, "data_intermediate", "intermediate.gpkg"),
     )
 
     monthly_supervised_gpkg = get_pipeline_path(
         config,
         "monthly_supervised_gpkg",
-        "data_processed/san_francisco/sf_monthly_supervised_grid_table_weather.gpkg",
+        _default_path(config, "data_processed", "monthly_supervised_grid_table.gpkg"),
     )
 
     monthly_supervised_csv = get_pipeline_path(
         config,
         "monthly_supervised_csv",
-        "outputs/reports/sf_monthly_supervised_grid_table_weather.csv",
+        _default_path(config, "outputs/reports", "monthly_supervised_grid_table.csv"),
     )
 
-    analysis_crs = config.get("analysis_crs", "EPSG:7131")
+    analysis_crs = config["analysis_crs"]
     cell_size = pipeline_config.get("cell_size", 500)
 
     event_date_column = pipeline_config.get(
@@ -317,24 +321,27 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
         3,
     )
 
-    event_layer = get_dataset_name(config, "events")
-    asset_layer = get_dataset_name(config, "assets")
-    auxiliary_event_layer = get_dataset_name(
-        config,
-        "auxiliary_events",
-        required=False,
+    events, event_layers = load_role_layers(config, intermediate_gpkg, "events")
+    assets, asset_layers = load_role_layers(
+        config, intermediate_gpkg, "assets", required=False
     )
+    auxiliary_events, auxiliary_event_layers = load_role_layers(
+        config, intermediate_gpkg, "auxiliary_events", required=False
+    )
+    if events is None:
+        raise RuntimeError("The required events role did not load any datasets.")
     auxiliary_event_prefix = pipeline_config.get("auxiliary_event_prefix", "trash")
 
-    events = gpd.read_file(intermediate_gpkg, layer=event_layer)
-    assets = gpd.read_file(intermediate_gpkg, layer=asset_layer)
+    print("\nMonthly feature sources")
+    print(f"Events: {', '.join(event_layers)}")
+    print(f"Assets: {'configured' if asset_layers else 'not configured (omitted)'}")
+    print(f"Weather: {'configured' if weather_config is not None else 'not configured (omitted)'}")
+    print(
+        "Auxiliary events: "
+        f"{'configured' if auxiliary_event_layers else 'not configured (omitted)'}"
+    )
 
-    auxiliary_events = None
-    if auxiliary_event_layer is not None:
-        auxiliary_events = gpd.read_file(
-            intermediate_gpkg,
-            layer=auxiliary_event_layer,
-        )
+    if auxiliary_events is not None:
         auxiliary_events[event_date_column] = pd.to_datetime(
             auxiliary_events[event_date_column],
             errors="coerce",
@@ -352,12 +359,13 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
         end_date=end_date,
     )
 
-    weather = load_daily_weather(weather_config)
-
-    weather_features = build_weather_features_by_cutoff(
-        weather=weather,
-        cutoff_dates=cutoff_dates,
-    )
+    weather_features = None
+    if weather_config is not None:
+        weather = load_daily_weather(weather_config)
+        weather_features = build_weather_features_by_cutoff(
+            weather=weather,
+            cutoff_dates=cutoff_dates,
+        )
 
     supervised_tables = []
 
@@ -392,10 +400,11 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
         ignore_index=True,
     )
 
-    monthly_supervised = add_weather_features_to_supervised_table(
-        supervised_table=monthly_supervised,
-        weather_features=weather_features,
-    )
+    if weather_features is not None:
+        monthly_supervised = add_weather_features_to_supervised_table(
+            supervised_table=monthly_supervised,
+            weather_features=weather_features,
+        )
 
     monthly_supervised = _add_monthly_calendar_features(
         monthly_supervised,
@@ -452,17 +461,19 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
     print("\nFuture high event flag")
     print(monthly_supervised["future_high_event_flag"].value_counts())
 
-    print("\nWeather summary by cutoff")
     weather_columns = _weather_feature_columns(monthly_supervised)
-
-    print(
-        monthly_supervised[
-            ["cutoff_date_str"] + weather_columns
-        ]
-        .drop_duplicates("cutoff_date_str")
-        .sort_values("cutoff_date_str")
-        .head(15)
-    )
+    if weather_columns:
+        print("\nWeather summary by cutoff")
+        print(
+            monthly_supervised[
+                ["cutoff_date_str"] + weather_columns
+            ]
+            .drop_duplicates("cutoff_date_str")
+            .sort_values("cutoff_date_str")
+            .head(15)
+        )
+    else:
+        print("\nWeather features: not configured (omitted)")
 
     print(f"\nSaved monthly supervised GeoPackage: {monthly_supervised_gpkg}")
     print(f"Saved monthly supervised CSV: {monthly_supervised_csv}")
@@ -479,7 +490,7 @@ def run_monthly_temporal_holdout_evaluation(config_path: str | Path) -> None:
     monthly_supervised_gpkg = get_pipeline_path(
         config,
         "monthly_supervised_gpkg",
-        "data_processed/san_francisco/sf_monthly_supervised_grid_table_weather.gpkg",
+        _default_path(config, "data_processed", "monthly_supervised_grid_table.gpkg"),
     )
 
     train_end_date = pipeline_config.get(
@@ -497,25 +508,25 @@ def run_monthly_temporal_holdout_evaluation(config_path: str | Path) -> None:
     classification_output_path = get_pipeline_path(
         config,
         "monthly_temporal_holdout_classification_gpkg",
-        "data_processed/san_francisco/sf_monthly_temporal_holdout_classification.gpkg",
+        _default_path(config, "data_processed", "monthly_temporal_holdout_classification.gpkg"),
     )
 
     regression_output_path = get_pipeline_path(
         config,
         "monthly_temporal_holdout_regression_gpkg",
-        "data_processed/san_francisco/sf_monthly_temporal_holdout_regression.gpkg",
+        _default_path(config, "data_processed", "monthly_temporal_holdout_regression.gpkg"),
     )
 
     classification_metrics_path = get_pipeline_path(
         config,
         "monthly_temporal_holdout_classification_metrics_csv",
-        "outputs/reports/san_francisco/monthly_temporal_holdout_classification_metrics.csv",
+        _default_path(config, "outputs/reports", "monthly_temporal_holdout_classification_metrics.csv"),
     )
 
     regression_metrics_path = get_pipeline_path(
         config,
         "monthly_temporal_holdout_regression_metrics_csv",
-        "outputs/reports/san_francisco/monthly_temporal_holdout_regression_metrics.csv",
+        _default_path(config, "outputs/reports", "monthly_temporal_holdout_regression_metrics.csv"),
     )
 
     monthly_supervised = gpd.read_file(

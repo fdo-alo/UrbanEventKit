@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from urbanriskkit.pipelines.sf_drainage import (
+from urbanriskkit.pipelines.spatial_risk import (
     load_city_boundary,
     run_build_grid,
     run_build_supervised_table,

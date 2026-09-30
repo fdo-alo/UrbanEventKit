@@ -14,12 +14,31 @@ Start from `config/cities/_template/datasets.yaml`. A city may use different
 source column names and file formats, but every dataset must normalize to one
 of the contracts in `config/schemas`.
 
-Required pipeline roles:
+Required pipeline role:
 
 ```yaml
 pipeline:
   dataset_roles:
     events: <risk_events_dataset_key>
+```
+
+A role can combine multiple source partitions after each one normalizes to the
+same schema:
+
+```yaml
+pipeline:
+  dataset_roles:
+    events:
+      datasets: [risk_events_2023, risk_events_2024]
+      operation: concat
+```
+
+The point asset role is optional. When it is configured, supervised workflows
+add asset counts, densities, and event-per-asset features:
+
+```yaml
+pipeline:
+  dataset_roles:
     assets: <asset_points_dataset_key>
 ```
 
@@ -31,12 +50,20 @@ pipeline:
   dataset_roles:
     events: <risk_events_dataset_key>
     assets: null
-  enabled_workflows: [download, intermediate, grid, baseline]
+  enabled_workflows: [download, intermediate, grid, baseline, supervised]
 ```
 
 Event-only grids omit asset counts, densities, and event-per-asset features.
-`enabled_workflows` keeps unsupported modeling or experiment stages disabled in
-the dashboard.
+The supervised workflow remains available and records `feature_profile` as
+`event_only`. Monthly modeling can also run without assets when its weather and
+output settings are configured. `enabled_workflows` keeps genuinely unsupported
+stages disabled in the dashboard.
+
+Temporal backtests are source-independent after the events dataset normalizes
+to `event_date` and point geometry. Configure their generated cutoffs and
+horizons under `pipeline.temporal_baseline_backtest`; scenarios without a
+complete observed future window are skipped automatically. See the city
+template for the available fields.
 
 Optional role:
 
@@ -48,6 +75,10 @@ pipeline:
 
 `boundary` remains a required top-level dataset and must use the `boundary`
 schema. Weather is optional and only used by experimental pipelines.
+
+Relative input and output paths are resolved against the project containing
+the `config` directory, so CLI and Python calls do not depend on the current
+working directory.
 
 ## Geometry strategies
 

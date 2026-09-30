@@ -3,6 +3,7 @@ from __future__ import annotations
 import geopandas as gpd
 import pandas as pd
 from pandas.api import types as pandas_types
+from pyproj import CRS
 
 from urbanriskkit.schemas import get_required_columns, load_schema
 
@@ -151,6 +152,10 @@ def _validate_geometry_config(
 
     if not geometry_config.get("crs"):
         raise ValueError(f"{context}.geometry.crs is required.")
+    try:
+        CRS.from_user_input(geometry_config["crs"])
+    except Exception as exc:
+        raise ValueError(f"{context}.geometry.crs is not a valid CRS.") from exc
 
     if strategy == "coordinate_columns":
         required = {"longitude_column", "latitude_column"}
@@ -196,6 +201,85 @@ def validate_config_structure(config: dict, *, allow_draft: bool = False) -> Non
             f"{missing_roles}"
         )
 
+    for key in ("default_crs", "analysis_crs"):
+        try:
+            crs = CRS.from_user_input(config[key])
+        except Exception as exc:
+            raise ValueError(f"City config '{key}' is not a valid CRS.") from exc
+        if key == "analysis_crs" and not crs.is_projected:
+            raise ValueError("City config 'analysis_crs' must be projected.")
+
+    cell_size = pipeline_config.get("cell_size", 500)
+    if not isinstance(cell_size, (int, float)) or cell_size <= 0:
+        raise ValueError("pipeline.cell_size must be a positive number.")
+
+    feature_profile = pipeline_config.get("feature_profile", "events_and_assets")
+    if feature_profile not in {"event_only", "events_and_assets"}:
+        raise ValueError(
+            "pipeline.feature_profile must be event_only or events_and_assets."
+        )
+
+    enabled_workflows = pipeline_config.get("enabled_workflows")
+    supported_workflows = {
+        "download",
+        "intermediate",
+        "grid",
+        "baseline",
+        "supervised",
+        "monthly",
+        "monthly_evaluation",
+        "ablation",
+    }
+    if enabled_workflows is not None:
+        if not isinstance(enabled_workflows, list):
+            raise ValueError("pipeline.enabled_workflows must be a list.")
+        unknown = sorted(set(enabled_workflows) - supported_workflows)
+        if unknown:
+            raise ValueError(
+                f"pipeline.enabled_workflows contains unknown workflows: {unknown}."
+            )
+
+    backtest = pipeline_config.get("temporal_baseline_backtest")
+    if backtest is not None:
+        if not isinstance(backtest, dict):
+            raise ValueError("pipeline.temporal_baseline_backtest must be a mapping.")
+        horizons = backtest.get("horizons_months", [1, 3])
+        if not isinstance(horizons, list) or not horizons:
+            raise ValueError(
+                "temporal backtest horizons_months must be a non-empty list."
+            )
+        try:
+            normalized_horizons = [int(value) for value in horizons]
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "temporal backtest horizons_months must contain integers."
+            ) from exc
+        if any(value <= 0 for value in normalized_horizons):
+            raise ValueError(
+                "temporal backtest horizons_months must contain positive integers."
+            )
+        primary_horizon = int(
+            backtest.get("primary_horizon_months", min(normalized_horizons))
+        )
+        if primary_horizon not in normalized_horizons:
+            raise ValueError(
+                "primary_horizon_months must be included in horizons_months."
+            )
+
+    bounds = config.get("bounds")
+    if bounds is not None:
+        required_bounds = {"minx", "miny", "maxx", "maxy"}
+        if not isinstance(bounds, dict) or not required_bounds.issubset(bounds):
+            raise ValueError(
+                "bounds must contain minx, miny, maxx, and maxy."
+            )
+        if bounds["minx"] >= bounds["maxx"] or bounds["miny"] >= bounds["maxy"]:
+            raise ValueError("bounds minimum values must be below maximum values.")
+        try:
+            CRS.from_user_input(bounds.get("crs", config["default_crs"]))
+        except Exception as exc:
+            raise ValueError("bounds.crs is not a valid CRS.") from exc
+
     supported_formats = set(contract["supported_formats"])
     supported_strategies = set(contract["supported_geometry_strategies"])
     configured_items = [("boundary", config["boundary"])] + [
@@ -204,6 +288,8 @@ def validate_config_structure(config: dict, *, allow_draft: bool = False) -> Non
     ]
 
     for context, dataset_config in configured_items:
+        if not isinstance(dataset_config, dict):
+            raise ValueError(f"{context} must be a mapping.")
         required_key = (
             "required_boundary_keys"
             if context == "boundary"
@@ -234,28 +320,40 @@ def validate_config_structure(config: dict, *, allow_draft: bool = False) -> Non
 
 def validate_dataset_roles(config: dict) -> None:
     """Validate that pipeline roles point to compatible data contracts."""
-    from urbanriskkit.pipeline_config import get_dataset_name
+    from urbanriskkit.pipeline_config import get_dataset_names
 
     for role, expected_schema in EXPECTED_ROLE_SCHEMAS.items():
         assets_optional = (
             role == "assets"
             and config.get("pipeline", {}).get("feature_profile") == "event_only"
         )
-        dataset_name = get_dataset_name(
+        dataset_names = get_dataset_names(
             config,
             role,
             required=role != "auxiliary_events" and not assets_optional,
         )
-        if dataset_name is None:
+        if not dataset_names:
             continue
 
-        actual_schema = config["datasets"][dataset_name].get("schema")
-        if actual_schema != expected_schema:
-            raise ValueError(
-                f"Dataset role '{role}' points to '{dataset_name}', "
-                f"which uses schema '{actual_schema}'. "
-                f"Expected schema '{expected_schema}'."
-            )
+        for dataset_name in dataset_names:
+            actual_schema = config["datasets"][dataset_name].get("schema")
+            if actual_schema != expected_schema:
+                raise ValueError(
+                    f"Dataset role '{role}' points to '{dataset_name}', "
+                    f"which uses schema '{actual_schema}'. "
+                    f"Expected schema '{expected_schema}'."
+                )
+
+    profile = config.get("pipeline", {}).get("feature_profile")
+    asset_names = get_dataset_names(config, "assets", required=False)
+    if profile == "event_only" and asset_names:
+        raise ValueError(
+            "feature_profile 'event_only' requires dataset_roles.assets: null."
+        )
+    if profile == "events_and_assets" and not asset_names:
+        raise ValueError(
+            "feature_profile 'events_and_assets' requires an assets dataset role."
+        )
 
 
 def validate_city_config(config: dict) -> None:

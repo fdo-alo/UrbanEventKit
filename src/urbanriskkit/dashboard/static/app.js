@@ -51,6 +51,24 @@ workflowForm?.addEventListener("submit", async (event) => {
     errorBox.hidden = false;
     return;
   }
+  let baselineOptions;
+  if (steps.includes("baseline")) {
+    const horizonValues = document.querySelector("#baseline-horizons").value
+      .split(",")
+      .map((value) => value.trim());
+    const horizons = horizonValues.map(Number);
+    if (!horizons.length || horizons.some((value) => !Number.isInteger(value) || value <= 0)) {
+      errorBox.textContent = "Baseline horizons must be positive whole months separated by commas.";
+      errorBox.hidden = false;
+      return;
+    }
+    baselineOptions = {
+      cutoff_start: document.querySelector("#baseline-cutoff-start").value,
+      cutoff_end: document.querySelector("#baseline-cutoff-end").value,
+      cutoff_frequency: document.querySelector("#baseline-cutoff-frequency").value,
+      horizons_months: horizons,
+    };
+  }
   try {
     const response = await fetch("/api/jobs", {
       method: "POST",
@@ -59,6 +77,7 @@ workflowForm?.addEventListener("submit", async (event) => {
         city: workspace.dataset.city,
         steps,
         overwrite: document.querySelector("#overwrite-input").checked,
+        ...(baselineOptions ? { baseline_options: baselineOptions } : {}),
       }),
     });
     const job = await response.json();
@@ -103,10 +122,29 @@ async function refreshStatus() {
   const status = await response.json();
   status.stages.forEach((stage) => {
     const row = document.querySelector(`[data-stage='${stage.key}']`);
-    if (!row) return;
-    const dot = row.querySelector(".status-dot");
-    dot.className = `status-dot status-${stage.state}`;
-    row.querySelector("div > span").textContent = stage.detail;
+    if (row) {
+      const dot = row.querySelector(".status-dot");
+      dot.className = `status-dot status-${stage.state}`;
+      const detail = row.querySelector("[data-stage-detail]");
+      if (detail) detail.textContent = stage.detail;
+    }
+    const workflowRow = document.querySelector(`[data-workflow-step='${stage.key}']`);
+    const artifactBadge = workflowRow?.querySelector("[data-artifact-badge]");
+    const artifactSummary = workflowRow?.querySelector("[data-artifact-summary]");
+    if (artifactBadge) {
+      const badgeState = {
+        ready: ["available-label", "Available"],
+        partial: ["partial-label", "Partial"],
+        missing: ["missing-label", "Missing"],
+      }[stage.state];
+      if (badgeState) {
+        artifactBadge.className = badgeState[0];
+        artifactBadge.textContent = badgeState[1];
+      }
+    }
+    if (artifactSummary) {
+      artifactSummary.textContent = `Current artifact status: ${stage.detail}`;
+    }
   });
   renderArtifacts(status.outputs);
 }

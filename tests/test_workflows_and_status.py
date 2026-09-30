@@ -40,11 +40,45 @@ class WorkflowAndStatusTests(unittest.TestCase):
         self.assertEqual(status["feature_profile"], "event_only")
         self.assertEqual(
             status["runnable_steps"],
-            ["download", "intermediate", "grid", "baseline"],
+            [
+                "download",
+                "intermediate",
+                "grid",
+                "baseline",
+                "supervised",
+                "monthly",
+                "monthly_evaluation",
+            ],
         )
         stages = {stage["key"]: stage for stage in status["stages"]}
-        self.assertEqual(stages["intermediate"]["state"], "ready")
-        self.assertEqual(stages["supervised"]["detail"], "Not configured")
+        self.assertTrue(
+            {"download", "intermediate", "grid", "baseline", "supervised"}
+            .issubset(stages)
+        )
+        for stage in stages.values():
+            self.assertIn(stage["state"], {"missing", "partial", "ready"})
+            self.assertIsInstance(stage["paths"], tuple)
+        supervised = status["workflow_availability"]["supervised"]
+        self.assertTrue(supervised["available"])
+        self.assertEqual(supervised["requirements"], [])
+        self.assertEqual(
+            supervised["execution_note"],
+            "Runs in event-only mode because no point asset dataset is configured.",
+        )
+        monthly = status["workflow_availability"]["monthly"]
+        self.assertTrue(monthly["available"])
+        self.assertIn("Weather features will be omitted", monthly["execution_note"])
+
+    def test_missing_requirements_disable_an_enabled_workflow(self) -> None:
+        status = inspect_city_config(get_city_config_path("san_francisco"))
+
+        monthly_evaluation = status["workflow_availability"]["monthly_evaluation"]
+        self.assertFalse(monthly_evaluation["available"])
+        self.assertTrue(monthly_evaluation["enabled_by_config"])
+        self.assertEqual(
+            monthly_evaluation["requirements"],
+            ["Configure all monthly temporal holdout output paths."],
+        )
 
     def test_event_only_config_validates_without_assets(self) -> None:
         from urbanriskkit.pipeline_config import load_city_config

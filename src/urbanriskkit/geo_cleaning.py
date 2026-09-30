@@ -7,20 +7,26 @@ from shapely.geometry import box
 def filter_by_bounds(
     gdf: gpd.GeoDataFrame,
     bounds: dict[str, float],
+    bounds_crs: str | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Keep only geometries inside the configured bounding box.
 
-    Bounds must be in the same CRS as the GeoDataFrame.
+    Bounds are transformed from bounds_crs when it differs from the data CRS.
     """
-    bbox = box(
+    bbox = gpd.GeoSeries([box(
         bounds["minx"],
         bounds["miny"],
         bounds["maxx"],
         bounds["maxy"],
-    )
+    )], crs=bounds_crs or gdf.crs)
 
-    return gdf.loc[gdf.geometry.within(bbox)].copy()
+    if gdf.crs is None:
+        raise ValueError("GeoDataFrame must have a CRS before filtering by bounds.")
+    if bbox.crs != gdf.crs:
+        bbox = bbox.to_crs(gdf.crs)
+
+    return gdf.loc[gdf.geometry.intersects(bbox.iloc[0])].copy()
 
 
 def ensure_crs(
@@ -69,6 +75,7 @@ def prepare_geodataframe(
     source_crs: str,
     analysis_crs: str,
     bounds: dict[str, float] | None = None,
+    bounds_crs: str | None = None,
 ) -> gpd.GeoDataFrame:
     """
     Prepare a GeoDataFrame for spatial analysis.
@@ -77,7 +84,7 @@ def prepare_geodataframe(
     gdf = remove_invalid_geometries(gdf)
 
     if bounds is not None:
-        gdf = filter_by_bounds(gdf, bounds)
+        gdf = filter_by_bounds(gdf, bounds, bounds_crs=bounds_crs)
 
     gdf = reproject_to_analysis_crs(gdf, analysis_crs)
 

@@ -18,11 +18,12 @@
 
 <section class="status-strip" id="status-strip">
   {% for stage in city_status.stages %}
-  <div class="status-item" data-stage="{{ stage.key }}">
+  {% set availability = city_status.workflow_availability[stage.key] %}
+  <div class="status-item {{ 'status-unavailable' if not availability.available }}" data-stage="{{ stage.key }}" title="{{ availability.reason }}{% if availability.requirements %} To continue: {{ availability.requirements|join(' ') }}{% endif %}">
     <span class="status-dot status-{{ stage.state }}"></span>
     <div>
       <strong>{{ stage.label }}</strong>
-      <span>{{ stage.detail }}</span>
+      <span data-stage-detail>{{ stage.detail }}</span>
     </div>
   </div>
   {% endfor %}
@@ -46,19 +47,69 @@
       <div class="workflow-list">
         {% for step in workflow_steps %}
         {% set stage = city_status.stages|selectattr('key', 'equalto', step.key)|first %}
-        {% set step_enabled = step.key in city_status.runnable_steps %}
-        <label class="check-row">
+        {% set availability = city_status.workflow_availability[step.key] %}
+        {% set step_enabled = availability.available %}
+        <label class="check-row {{ 'check-row-disabled' if not step_enabled }}" data-workflow-step="{{ step.key }}">
           <input type="checkbox" name="steps" value="{{ step.key }}" {% if not step_enabled %}disabled{% endif %}>
           <span class="check-content">
             <span class="check-title">
               {{ step.label }}
-              {% if stage and stage.state == 'ready' %}<span class="ready-label">Ready</span>{% endif %}
+              {% if stage and stage.state == 'ready' %}<span class="available-label" data-artifact-badge>Available</span>{% endif %}
+              {% if stage and stage.state == 'partial' and step_enabled %}<span class="partial-label" data-artifact-badge>Partial</span>{% endif %}
+              {% if stage and stage.state == 'missing' and step_enabled %}<span class="missing-label" data-artifact-badge>Missing</span>{% endif %}
+              {% if not step_enabled %}<span class="unavailable-label">Unavailable</span>{% endif %}
             </span>
             <span class="check-description">{{ step.description }}</span>
+            {% if availability.execution_note %}
+            <span class="execution-note">{{ availability.execution_note }}</span>
+            {% endif %}
+            {% if step_enabled and stage %}
+            <span class="artifact-summary" data-artifact-summary>Current artifact status: {{ stage.detail }}</span>
+            {% endif %}
+            {% if not step_enabled %}
+            <span class="availability-reason">{{ availability.reason }}</span>
+            {% if availability.requirements %}
+            <span class="requirements-heading">To continue:</span>
+            <ul class="requirements-list">
+              {% for requirement in availability.requirements %}
+              <li>{{ requirement }}</li>
+              {% endfor %}
+            </ul>
+            {% endif %}
+            {% endif %}
           </span>
         </label>
         {% endfor %}
       </div>
+      {% if 'baseline' in city_status.runnable_steps %}
+      <fieldset class="backtest-options" id="baseline-options">
+        <legend>Temporal baseline options</legend>
+        <p>Only complete future windows are evaluated; the latest observed event date limits the available cutoffs.</p>
+        <div class="option-grid">
+          <label>
+            <span>Cutoff start</span>
+            <input id="baseline-cutoff-start" type="date" value="{{ baseline_options.cutoff_start }}" required>
+          </label>
+          <label>
+            <span>Cutoff end</span>
+            <input id="baseline-cutoff-end" type="date" value="{{ baseline_options.cutoff_end }}">
+            <small>Leave empty to use the latest event date.</small>
+          </label>
+          <label>
+            <span>Frequency</span>
+            <select id="baseline-cutoff-frequency">
+              {% for value, label in [('monthly', 'Monthly'), ('quarterly', 'Quarterly'), ('annual', 'Annual')] %}
+              <option value="{{ value }}" {% if baseline_options.cutoff_frequency == value %}selected{% endif %}>{{ label }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>
+            <span>Horizons (months)</span>
+            <input id="baseline-horizons" type="text" value="{{ baseline_options.horizons_months }}" placeholder="1, 3" required>
+          </label>
+        </div>
+      </fieldset>
+      {% endif %}
       <div class="workflow-actions">
         <label class="check-row compact-check">
           <input id="overwrite-input" type="checkbox">

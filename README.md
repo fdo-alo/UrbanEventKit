@@ -1,9 +1,9 @@
 # UrbanRiskKit
 
-UrbanRiskKit is a configurable geospatial pipeline for city risk modeling. The
-current example is San Francisco drainage/sewer 311 risk, but the code is
-structured so another city can be added by changing dataset paths, column maps,
-CRS settings, and pipeline roles in YAML.
+UrbanRiskKit is a configurable geospatial pipeline for city risk modeling.
+San Francisco drainage/sewer 311 is one example, but the engine models generic
+spatial events with optional point assets and is configured through dataset
+paths, column maps, CRS settings, and pipeline roles in YAML.
 
 ## Current Structure
 
@@ -47,6 +47,10 @@ city YAML files, review generated artifacts, and run one or more workflow
 stages. The dashboard reports filesystem and GeoPackage-layer status without
 loading datasets into a map.
 
+Workflow availability is evaluated separately from artifact status. Disabled
+stages show why they are unavailable and list the inputs or configuration
+fields required to continue; the jobs API enforces the same requirements.
+
 The same status and workflow services are available from the CLI:
 
 ```bash
@@ -70,12 +74,51 @@ The core expects these canonical dataset roles:
 pipeline:
   dataset_roles:
     events: sewer_311_events
-    assets: stormwater_assets
+    assets: stormwater_assets  # optional point inventory
     auxiliary_events: trash_311_events
+```
+
+Multiple normalized files can provide one role, which is useful for yearly
+partitions or changing source systems:
+
+```yaml
+pipeline:
+  dataset_roles:
+    events:
+      datasets: [events_2023, events_2024]
+      operation: concat
+    assets: null
 ```
 
 For a different city, keep the role names and point them to that city's dataset
 keys. The actual columns are normalized through each dataset's `column_map`.
+When `assets` is absent or null, the same supervised pipeline runs in
+`event_only` mode and omits asset-derived features; when present, it uses the
+`events_and_assets` profile.
+
+## Temporal baseline backtests
+
+Cutoffs and forecast horizons can be generated dynamically from city config:
+
+```yaml
+pipeline:
+  temporal_baseline_backtest:
+    cutoff_start: "2022-12-31"
+    cutoff_end: auto
+    cutoff_frequency: monthly  # monthly, quarterly, or annual
+    horizons_months: [1, 3]
+    primary_cutoff: latest
+    primary_horizon_months: 1
+```
+
+`auto` uses the latest observed event date. A cutoff/horizon combination is
+evaluated only when the complete future target window is present in the event
+data. Runtime values can be changed in the dashboard or overridden from the
+CLI:
+
+```bash
+python main.py --city mexico_city --steps baseline --cutoff-start 2022-12-31 --cutoff-end auto --cutoff-frequency monthly --horizons 1 3
+```
 
 ## Optional Experiments
 
@@ -115,7 +158,7 @@ Then configure:
 - `datasets` with `local_path`, `source_url`, `schema`, geometry settings, and
   `column_map`.
 - `pipeline.dataset_roles.events` for the main incident/risk event dataset.
-- `pipeline.dataset_roles.assets` for infrastructure assets.
+- Optional `pipeline.dataset_roles.assets` for point infrastructure assets.
 - Optional `pipeline.dataset_roles.auxiliary_events` for predictors such as
   trash, calls, complaints, or maintenance events.
 - Optional `weather.daily_summaries` if the experimental weather pipeline is

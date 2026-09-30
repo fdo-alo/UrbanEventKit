@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from urbanriskkit.pipeline_config import load_city_config
+from urbanriskkit.pipeline_config import get_dataset_names, load_city_config
 from urbanriskkit.validation import validate_city_config, validate_source_config
 
 
@@ -71,7 +71,7 @@ def inspect_cities(
                 "display_name": config.get("display_name", slug.replace("_", " ").title()),
                 "pipeline_name": config.get("pipeline", {}).get(
                     "display_name",
-                    "Drainage risk",
+                    "Spatial event risk",
                 ),
                 "valid": validation_error is None,
                 "validation_error": validation_error,
@@ -110,16 +110,18 @@ def inspect_city_config(
                 source_validation_error = str(source_exc)
 
     city = str(config.get("city") or config_path.parent.name)
-    stages = _build_stage_statuses(config, project_root)
-    outputs = discover_artifacts(config, project_root)
-    configured_workflows = config.get("pipeline", {}).get(
-        "enabled_workflows",
-        ALL_WORKFLOW_KEYS,
+    workflow_availability = _workflow_availability(
+        config,
+        validation_error=validation_error,
+        source_validation_error=source_validation_error,
     )
-    runnable_steps = list(configured_workflows) if validation_error is None else [
-        key
-        for key in ("download", "intermediate")
-        if source_validation_error is None
+    stages = _apply_workflow_details(
+        _build_stage_statuses(config, project_root),
+        workflow_availability,
+    )
+    outputs = discover_artifacts(config, project_root)
+    runnable_steps = [
+        key for key in ALL_WORKFLOW_KEYS if workflow_availability[key]["available"]
     ]
 
     return {
@@ -127,7 +129,7 @@ def inspect_city_config(
         "display_name": config.get("display_name", city.replace("_", " ").title()),
         "pipeline_name": config.get("pipeline", {}).get(
             "display_name",
-            "Drainage risk",
+            "Spatial event risk",
         ),
         "feature_profile": config.get("pipeline", {}).get(
             "feature_profile",
@@ -139,9 +141,190 @@ def inspect_city_config(
         "source_valid": source_validation_error is None,
         "source_validation_error": source_validation_error,
         "runnable_steps": runnable_steps,
+        "workflow_availability": workflow_availability,
         "stages": [stage.to_dict() for stage in stages],
         "outputs": outputs,
     }
+
+
+def _workflow_availability(
+    config: dict[str, Any],
+    *,
+    validation_error: str | None,
+    source_validation_error: str | None,
+) -> dict[str, dict[str, Any]]:
+    pipeline = config.get("pipeline", {})
+    enabled_workflows = set(pipeline.get("enabled_workflows", ALL_WORKFLOW_KEYS))
+    missing_by_step = _missing_workflow_requirements(config)
+    execution_notes = _workflow_execution_notes(config)
+    availability = {}
+
+    for key in ALL_WORKFLOW_KEYS:
+        missing = list(missing_by_step.get(key, ()))
+        explicitly_enabled = key in enabled_workflows
+
+        if key in {"download", "intermediate"}:
+            config_blocker = source_validation_error
+        else:
+            config_blocker = validation_error
+
+        if config_blocker:
+            missing.insert(0, "Fix the city configuration validation errors.")
+        if not explicitly_enabled:
+            missing.append(f"Add '{key}' to pipeline.enabled_workflows.")
+
+        missing = list(dict.fromkeys(missing))
+        available = not missing
+        if available:
+            reason = "Available for this city."
+            summary = "Configured"
+        elif not explicitly_enabled and len(missing) == 1:
+            reason = "Unavailable because this workflow is not enabled for this city."
+            summary = "Disabled by city config"
+        elif not explicitly_enabled:
+            reason = (
+                "Unavailable because this workflow is not enabled and required "
+                "inputs or settings are missing."
+            )
+            summary = f"Disabled; {len(missing)} actions required"
+        else:
+            reason = "Unavailable because required inputs or settings are missing."
+            summary = f"Needs {len(missing)} configuration actions"
+
+        availability[key] = {
+            "available": available,
+            "enabled_by_config": explicitly_enabled,
+            "reason": reason,
+            "requirements": missing,
+            "summary": summary,
+            "execution_note": execution_notes.get(key),
+        }
+
+    return availability
+
+
+def _missing_workflow_requirements(config: dict[str, Any]) -> dict[str, list[str]]:
+    pipeline = config.get("pipeline", {})
+    has_weather = bool(config.get("weather", {}).get("daily_summaries"))
+    has_auxiliary_events = bool(
+        get_dataset_names(config, "auxiliary_events", required=False)
+    )
+
+    def missing_keys(keys: tuple[str, ...], message: str) -> list[str]:
+        return [] if all(pipeline.get(key) for key in keys) else [message]
+
+    supervised = missing_keys(
+        ("supervised_gpkg", "supervised_csv"),
+        "Configure pipeline.supervised_gpkg and supervised_csv.",
+    )
+    if not pipeline.get("supervised_cutoffs") and not pipeline.get(
+        "temporal_baseline_backtest"
+    ):
+        supervised.append(
+            "Configure supervised_cutoffs or temporal_baseline_backtest cutoffs."
+        )
+
+    monthly = []
+    monthly += missing_keys(
+        ("monthly_supervised_gpkg", "monthly_supervised_csv"),
+        "Configure pipeline.monthly_supervised_gpkg and monthly_supervised_csv.",
+    )
+    monthly += missing_keys(
+        (
+            "monthly_supervised_start",
+            "monthly_supervised_end",
+            "monthly_future_window_months",
+        ),
+        "Configure the monthly cutoff range and future window.",
+    )
+
+    monthly_evaluation = list(monthly)
+    monthly_evaluation += missing_keys(
+        (
+            "monthly_temporal_holdout_classification_gpkg",
+            "monthly_temporal_holdout_regression_gpkg",
+            "monthly_temporal_holdout_classification_metrics_csv",
+            "monthly_temporal_holdout_regression_metrics_csv",
+        ),
+        "Configure all monthly temporal holdout output paths.",
+    )
+    monthly_evaluation += missing_keys(
+        ("monthly_train_end", "monthly_test_year"),
+        "Configure pipeline.monthly_train_end and monthly_test_year.",
+    )
+
+    ablation = list(monthly)
+    if not has_weather and not has_auxiliary_events:
+        ablation.append(
+            "Configure at least one optional weather or auxiliary-event source "
+            "to compare against the base event features."
+        )
+    ablation += missing_keys(
+        ("ablation_output_dir", "ablation_gpkg_dir"),
+        "Configure pipeline.ablation_output_dir and ablation_gpkg_dir.",
+    )
+
+    return {
+        "supervised": supervised,
+        "monthly": monthly,
+        "monthly_evaluation": monthly_evaluation,
+        "ablation": ablation,
+    }
+
+
+def _workflow_execution_notes(config: dict[str, Any]) -> dict[str, str]:
+    pipeline = config.get("pipeline", {})
+    asset_datasets = get_dataset_names(config, "assets", required=False)
+    auxiliary_datasets = get_dataset_names(
+        config, "auxiliary_events", required=False
+    )
+    has_weather = bool(config.get("weather", {}).get("daily_summaries"))
+    has_auxiliary_events = bool(auxiliary_datasets)
+    if asset_datasets:
+        feature_note = (
+            "Runs with event and point-asset features from the configured asset datasets."
+        )
+    else:
+        feature_note = (
+            "Runs in event-only mode because no point asset dataset is configured."
+        )
+    optional_notes = []
+    if not has_weather:
+        optional_notes.append(
+            "Weather features will be omitted because weather.daily_summaries "
+            "is not configured."
+        )
+    if not has_auxiliary_events:
+        optional_notes.append(
+            "Auxiliary-event features will be omitted because no auxiliary_events "
+            "dataset is configured."
+        )
+    monthly_note = " ".join([feature_note, *optional_notes])
+    return {
+        "supervised": feature_note,
+        "monthly": monthly_note,
+        "monthly_evaluation": monthly_note,
+        "ablation": monthly_note,
+    }
+
+
+def _apply_workflow_details(
+    stages: list[ArtifactStatus],
+    availability: dict[str, dict[str, Any]],
+) -> list[ArtifactStatus]:
+    detailed = []
+    for stage in stages:
+        workflow = availability.get(stage.key)
+        if workflow and not workflow["available"] and stage.state != "ready":
+            stage = ArtifactStatus(
+                key=stage.key,
+                label=stage.label,
+                state=stage.state,
+                detail=workflow["summary"],
+                paths=stage.paths,
+            )
+        detailed.append(stage)
+    return detailed
 
 
 def discover_artifacts(
@@ -234,7 +417,13 @@ def _build_stage_statuses(
     pipeline = config.get("pipeline", {})
     source_paths = _source_paths(config, project_root)
     stages = [
-        _paths_status("download", "Raw datasets", source_paths),
+        _paths_status(
+            "download",
+            "Raw datasets",
+            source_paths,
+            item_label="configured source files",
+            present_locally=True,
+        ),
     ]
 
     intermediate_path = _pipeline_path(
@@ -275,6 +464,7 @@ def _build_stage_statuses(
                     ("temporal_baseline_gpkg", "temporal_baseline_csv"),
                     project_root,
                 ),
+                item_label="configured outputs",
             ),
             _paths_status(
                 "supervised",
@@ -284,6 +474,7 @@ def _build_stage_statuses(
                     ("supervised_gpkg", "supervised_csv"),
                     project_root,
                 ),
+                item_label="configured outputs",
             ),
             _paths_status(
                 "monthly",
@@ -293,6 +484,7 @@ def _build_stage_statuses(
                     ("monthly_supervised_gpkg", "monthly_supervised_csv"),
                     project_root,
                 ),
+                item_label="configured outputs",
             ),
             _paths_status(
                 "monthly_evaluation",
@@ -307,11 +499,13 @@ def _build_stage_statuses(
                     ),
                     project_root,
                 ),
+                item_label="configured outputs",
             ),
             _paths_status(
                 "ablation",
                 "Ablation results",
                 _ablation_paths(pipeline, project_root),
+                item_label="configured outputs",
             ),
         ]
     )
@@ -332,16 +526,39 @@ def _source_paths(config: dict[str, Any], project_root: Path) -> tuple[Path, ...
     return tuple(paths)
 
 
-def _paths_status(key: str, label: str, paths: Iterable[Path]) -> ArtifactStatus:
+def _paths_status(
+    key: str,
+    label: str,
+    paths: Iterable[Path],
+    *,
+    item_label: str = "files",
+    present_locally: bool = False,
+) -> ArtifactStatus:
     paths = tuple(paths)
     existing = sum(path.exists() for path in paths)
     total = len(paths)
     state = "ready" if total and existing == total else "partial" if existing else "missing"
+    if not total:
+        detail = "No output paths are configured."
+    elif existing == total:
+        if total == 1:
+            singular_label = item_label[:-1] if item_label.endswith("s") else item_label
+            location = " is present locally." if present_locally else " is available."
+            detail = f"The {singular_label}{location}"
+        elif total == 2 and item_label == "configured outputs":
+            detail = "Both configured outputs are available."
+        else:
+            location = " are present locally." if present_locally else " are available."
+            detail = f"All {total} {item_label}{location}"
+    else:
+        location = " present locally" if present_locally else " available"
+        detail = f"{existing} of {total} {item_label}{location}."
+
     return ArtifactStatus(
         key=key,
         label=label,
         state=state,
-        detail=f"{existing} of {total} files" if total else "Not configured",
+        detail=detail,
         paths=tuple(str(path) for path in paths),
     )
 
@@ -353,7 +570,13 @@ def _geopackage_status(
     expected_layers: tuple[str, ...],
 ) -> ArtifactStatus:
     if path is None:
-        return ArtifactStatus(key, label, "missing", "Not configured", ())
+        return ArtifactStatus(
+            key,
+            label,
+            "missing",
+            "No output path is configured.",
+            (),
+        )
 
     if not path.exists():
         return ArtifactStatus(key, label, "missing", "File not generated", (str(path),))
@@ -365,7 +588,14 @@ def _geopackage_status(
     found = sum(layer in layers for layer in expected_layers)
     total = len(expected_layers)
     state = "ready" if found == total else "partial"
-    detail = f"{found} of {total} layers" if total else "File available"
+    if not total:
+        detail = "The GeoPackage is available."
+    elif found == total and total == 1:
+        detail = "The configured layer is available."
+    elif found == total:
+        detail = f"All {total} configured dataset layers are available."
+    else:
+        detail = f"{found} of {total} configured dataset layers are available."
     return ArtifactStatus(key, label, state, detail, (str(path),))
 
 

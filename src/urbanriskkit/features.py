@@ -25,14 +25,13 @@ def add_grid_area_features(
         raise ValueError("Grid must have a CRS before calculating area.")
 
     grid["area_raw"] = grid.geometry.area
+    density_area = grid.get("effective_area_raw", grid["area_raw"])
 
     if area_unit == "sq_km":
         if not grid.crs.is_projected:
             raise ValueError("Grid must use a projected CRS to calculate area.")
         meters_per_unit = grid.crs.axis_info[0].unit_conversion_factor
-        grid["area_sq_km"] = (
-            grid["area_raw"] * (meters_per_unit ** 2) / 1_000_000
-        )
+        grid["area_sq_km"] = density_area * (meters_per_unit ** 2) / 1_000_000
     elif area_unit == "raw":
         grid["area"] = grid["area_raw"]
     else:
