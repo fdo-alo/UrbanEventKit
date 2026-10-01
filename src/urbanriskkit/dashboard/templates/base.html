@@ -10,7 +10,10 @@
 <body>
   <header class="app-header">
     <a class="brand" href="{{ url_for('index') }}">UrbanRiskKit</a>
-    <button class="button button-primary" type="button" data-open-upload>Upload city YAML</button>
+    <div class="artifact-actions">
+      <a class="button button-primary" href="{{ url_for('new_city') }}">Create city</a>
+      <button class="button" type="button" data-open-upload>Upload city YAML</button>
+    </div>
   </header>
   <main class="page-shell">
     {% block content %}{% endblock %}
@@ -37,4 +40,3 @@
   </dialog>
 </body>
 </html>
-

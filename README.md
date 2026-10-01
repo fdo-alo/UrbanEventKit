@@ -47,6 +47,24 @@ city YAML files, review generated artifacts, and run one or more workflow
 stages. The dashboard reports filesystem and GeoPackage-layer status without
 loading datasets into a map.
 
+Use **Create city** to start without writing YAML. Provide a city name and
+identifier, a polygon boundary (GeoJSON or GeoPackage), and required event data.
+Point assets are optional: omitting them selects events-only analysis. The
+analysis CRS is inferred as local UTM unless you enter a projected CRS. Review
+the sources, then create the city and validate its event mapping followed by its
+asset mapping, if included. The generated `config/cities/<city>/datasets.yaml`
+stays pending and workflows remain blocked until all mappings are saved. Resume
+unfinished mappings from the city page; **Download city YAML** exports the full
+configuration. Adding point assets later can also assign them as the analysis
+assets using **Use this dataset as the analysis assets**.
+
+From a city page, **Add dataset** opens the data-adapter flow: upload a CSV,
+GeoJSON, JSON, or GeoPackage; explicitly assign source columns to canonical
+fields; configure geometry and optional magnitude normalization; then validate
+a normalized sample before saving. The interface suggests likely mappings but
+does not commit them automatically. Saving writes the reviewed adapter back to
+the city's `datasets.yaml`, which remains the source of truth.
+
 Workflow availability is evaluated separately from artifact status. Disabled
 stages show why they are unavailable and list the inputs or configuration
 fields required to continue; the jobs API enforces the same requirements.
@@ -164,8 +182,9 @@ Then configure:
 - Optional `weather.daily_summaries` if the experimental weather pipeline is
   needed.
 
-The goal is that new cities require YAML changes first, not new pipeline code.
-Use `config/cities/_template/datasets.yaml` as a starting point. CSV point
+The goal is that new cities require data-adapter configuration, not new
+pipeline code. Use the dashboard to generate a reviewed adapter or edit
+`config/cities/_template/datasets.yaml` directly. CSV point
 datasets can declare `geometry.type: coordinate_columns`, and source category
 values can be normalized with `value_map`.
 

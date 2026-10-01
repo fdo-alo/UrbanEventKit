@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}Map {{ dataset_name }} | UrbanRiskKit{% endblock %}
+{% block content %}
+<section class="page-heading city-heading">
+  <div>
+    <a class="back-link" href="{{ url_for('city_detail', city=city) }}">{{ display_name }}</a>
+    <h1>Map {{ dataset_name }}</h1>
+    <p>{{ dataset_config.schema }} contract · {{ dataset_config.format }} source</p>
+  </div>
+  <span class="validation-badge valid">Interactive adapter</span>
+</section>
+
+{% if inspection_error %}
+<div class="message message-error">{{ inspection_error }}</div>
+{% else %}
+<div class="mapping-workspace" data-mapping-workspace data-city="{{ city }}" data-dataset="{{ dataset_name }}">
+  <section class="mapping-panel">
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">1 · Source columns</p>
+        <h2>Assign canonical meaning</h2>
+        <p class="section-copy">Suggestions and existing YAML mappings are preselected. Review every required field.</p>
+      </div>
+      <span class="summary-count">{{ inspection.row_sample_size }} rows sampled</span>
+    </div>
+
+    <div class="mapping-table-wrap">
+      <table class="mapping-table">
+        <thead><tr><th>Source column</th><th>Detected type</th><th>Example</th><th>Canonical field</th></tr></thead>
+        <tbody>
+          {% for column in inspection.columns %}
+          <tr>
+            <td><strong>{{ column.name }}</strong></td>
+            <td><code>{{ column.dtype }}</code></td>
+            <td class="sample-value">{{ column.example if column.example is not none else '—' }}</td>
+            <td>
+              <select class="mapping-select" data-source-column="{{ column.name }}">
+                <option value="">Ignore</option>
+                {% for option in schema_options %}
+                <option value="{{ option.name }}" {% if column.mapped_to == option.name %}selected{% endif %}>
+                  {{ option.name }} · {{ option.dtype }}{% if option.required %} · required{% endif %}
+                </option>
+                {% endfor %}
+              </select>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <aside class="mapping-sidebar">
+    <section class="mapping-card">
+      <p class="eyebrow">2 · Geometry</p>
+      <h2>Locate each record</h2>
+      <label class="field-label" for="geometry-type">Geometry strategy</label>
+      <select id="geometry-type">
+        <option value="existing_geometry" {% if inspection.geometry.type == 'existing_geometry' %}selected{% endif %}>Existing geometry</option>
+        <option value="coordinate_columns" {% if inspection.geometry.type == 'coordinate_columns' %}selected{% endif %}>Longitude / latitude columns</option>
+      </select>
+      <div id="coordinate-options">
+        <label class="field-label" for="longitude-column">Longitude / X</label>
+        <select id="longitude-column">
+          <option value="">Select a column</option>
+          {% for column in inspection.columns %}<option value="{{ column.name }}" {% if inspection.geometry.longitude_column == column.name %}selected{% endif %}>{{ column.name }}</option>{% endfor %}
+        </select>
+        <label class="field-label" for="latitude-column">Latitude / Y</label>
+        <select id="latitude-column">
+          <option value="">Select a column</option>
+          {% for column in inspection.columns %}<option value="{{ column.name }}" {% if inspection.geometry.latitude_column == column.name %}selected{% endif %}>{{ column.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <label class="field-label" for="geometry-crs">Source CRS</label>
+      <input id="geometry-crs" value="{{ inspection.geometry.crs or 'EPSG:4326' }}" placeholder="EPSG:4326">
+    </section>
+
+    {% if dataset_config.schema == 'risk_events' %}
+    {% set constants = dataset_config.get('constant_columns', {}) %}
+    {% set magnitude_normalization = dataset_config.get('numeric_normalizations', {}).get('event_magnitude', {}) %}
+    <section class="mapping-card">
+      <p class="eyebrow">3 · Magnitude</p>
+      <h2>Optional intensity</h2>
+      <label class="field-label" for="magnitude-unit">Unit</label>
+      <input id="magnitude-unit" value="{{ constants.get('event_magnitude_unit', '') }}" placeholder="mm, hectares, MW, count…">
+      <label class="field-label" for="magnitude-normalization">Normalization</label>
+      <select id="magnitude-normalization">
+        <option value="none" {% if not magnitude_normalization %}selected{% endif %}>Keep raw value only</option>
+        <option value="min_max" {% if magnitude_normalization.method == 'min_max' %}selected{% endif %}>Min-max within dataset</option>
+        <option value="fixed_range" {% if magnitude_normalization.method == 'fixed_range' %}selected{% endif %}>Fixed comparable range</option>
+      </select>
+      <div id="fixed-range-options">
+        <label class="field-label" for="magnitude-minimum">Expected minimum</label>
+        <input id="magnitude-minimum" type="number" step="any" value="{{ magnitude_normalization.get('minimum', '') }}">
+        <label class="field-label" for="magnitude-maximum">Expected maximum</label>
+        <input id="magnitude-maximum" type="number" step="any" value="{{ magnitude_normalization.get('maximum', '') }}">
+      </div>
+      <p class="field-help">The raw magnitude and unit are preserved. Normalization creates a separate 0–1 column.</p>
+    </section>
+    {% endif %}
+
+    <section class="mapping-card mapping-actions-card">
+      <p class="eyebrow">4 · Validate</p>
+      <h2>Preview the contract</h2>
+      <p class="field-help">Validation normalizes up to 500 source rows without changing the saved YAML.</p>
+      <div class="mapping-actions">
+        <button class="button" type="button" data-preview-mapping>Validate preview</button>
+        <button class="button button-primary" type="button" data-save-mapping disabled>Save mapping</button>
+      </div>
+      <div id="mapping-message" class="message" hidden></div>
+    </section>
+  </aside>
+
+  <section id="mapping-result" class="mapping-result" hidden>
+    <div class="section-heading">
+      <div>
+        <p class="eyebrow">Normalized preview</p>
+        <h2 id="mapping-result-title">Contract valid</h2>
+      </div>
+      <button class="button button-small" type="button" data-copy-generated-yaml>Copy adapter YAML</button>
+    </div>
+    <div id="normalized-preview" class="table-wrap"></div>
+    <label class="field-label" for="generated-yaml">Generated adapter configuration</label>
+    <textarea id="generated-yaml" readonly></textarea>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

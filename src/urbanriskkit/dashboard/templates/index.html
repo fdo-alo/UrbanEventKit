@@ -30,8 +30,9 @@
 {% else %}
 <section class="empty-state">
   <h2>No city configurations</h2>
+  <p>Create a city with event data and optional assets, or upload an existing YAML.</p>
+  <a class="button button-primary" href="{{ url_for('new_city') }}">Create city</a>
   <button class="button button-primary" type="button" data-open-upload>Upload city YAML</button>
 </section>
 {% endif %}
 {% endblock %}
-

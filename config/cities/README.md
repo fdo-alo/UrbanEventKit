@@ -6,9 +6,10 @@ Each city should have its own config folder:
 config/cities/<city_slug>/datasets.yaml
 ```
 
-The YAML is still the source of truth for adding a city. Helpers in
-`urbanriskkit.pipeline_config` only resolve paths and validate dataset roles;
-they do not generate city configs automatically.
+The YAML is still the source of truth for adding a city. It can be edited
+directly, or generated dataset by dataset from the dashboard's **Add dataset**
+and **Map columns** flow. The UI always shows the proposed canonical mapping
+and a normalized preview before it saves the adapter.
 
 Start from `config/cities/_template/datasets.yaml`. A city may use different
 source column names and file formats, but every dataset must normalize to one

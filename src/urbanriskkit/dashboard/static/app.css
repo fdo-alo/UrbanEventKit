@@ -110,9 +110,16 @@ a { color: inherit; }
 .status-unavailable { background: #fafbfb; }
 
 .workspace-grid { display: grid; grid-template-columns: minmax(370px, .8fr) minmax(560px, 1.35fr); gap: 18px; align-items: start; }
-.workflow-panel, .outputs-panel { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.workflow-panel, .outputs-panel, .adapter-panel, .mapping-panel, .mapping-card, .mapping-result { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .workflow-panel { padding: 18px; }
 .outputs-panel .section-heading { padding: 18px; border-bottom: 1px solid var(--border); }
+.adapter-panel { margin-bottom: 18px; padding: 18px; }
+.adapter-panel .section-heading p:not(.eyebrow), .section-copy { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+.adapter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 10px; margin-top: 14px; }
+.adapter-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 5px; }
+.adapter-card strong, .adapter-card span, .adapter-card code { display: block; }
+.adapter-card span { margin-top: 3px; color: var(--muted); font-size: 11px; }
+.adapter-card code { max-width: 260px; margin-top: 5px; overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .section-heading h2 { margin: 2px 0 0; font-size: 17px; }
 .preset-control { display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
 .preset-control button { padding: 5px 8px; border: 0; border-right: 1px solid var(--border); background: #f7f8f9; cursor: pointer; font-size: 11px; }
@@ -167,15 +174,45 @@ td code { margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 10p
 .dialog-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
 .dialog h2 { margin: 0; font-size: 18px; }
 .field-label { display: block; margin-bottom: 7px; font-size: 12px; font-weight: 700; }
+.dialog input:not([type="checkbox"]), .dialog select { width: 100%; min-height: 36px; margin-bottom: 14px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
 .dialog input[type="file"] { width: 100%; padding: 10px; border: 1px solid var(--border); }
 .dialog .compact-check { margin-top: 15px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .message { margin: 12px 0; padding: 10px 12px; border-radius: 5px; font-size: 12px; white-space: pre-wrap; }
 .message-error { color: #8f2d2d; background: #fae8e8; border: 1px solid #efc6c6; }
+.message-success { color: #176842; background: #e5f4ec; border: 1px solid #b9dfca; }
 .empty-state { padding: 50px; text-align: center; background: var(--surface); border: 1px dashed #bbc3c9; }
+
+.mapping-workspace { display: grid; grid-template-columns: minmax(620px, 1.6fr) minmax(280px, .65fr); gap: 18px; align-items: start; }
+.mapping-panel { min-width: 0; overflow: hidden; }
+.mapping-panel .section-heading, .mapping-result .section-heading { padding: 18px; border-bottom: 1px solid var(--border); }
+.mapping-table-wrap { max-height: 720px; overflow: auto; }
+.mapping-table { min-width: 850px; table-layout: auto; }
+.mapping-table th:first-child, .mapping-table th:last-child { width: auto; }
+.mapping-table select { width: 100%; min-width: 220px; padding: 7px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+.mapping-table .sample-value { max-width: 280px; overflow: hidden; color: #48525b; text-overflow: ellipsis; white-space: nowrap; }
+.mapping-sidebar { display: grid; gap: 12px; }
+.mapping-card { padding: 16px; }
+.mapping-card h2 { margin: 3px 0 15px; font-size: 16px; }
+.mapping-card input, .mapping-card select { width: 100%; min-height: 35px; margin-bottom: 12px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+.mapping-card .field-label { margin-top: 8px; }
+.field-help { margin: 3px 0 12px; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.city-create-form { max-width: 760px; margin: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.city-create-form fieldset { margin: 0 0 18px; padding: 16px; border: 1px solid var(--border); border-radius: 4px; }
+.city-create-form legend { padding: 0 6px; font-weight: 650; }
+.city-create-form p { line-height: 1.5; }
+.mapping-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mapping-result { grid-column: 1 / -1; min-width: 0; padding-bottom: 18px; }
+.mapping-result .table-wrap { max-height: 360px; margin-bottom: 18px; }
+.preview-table { min-width: 1000px; table-layout: auto; }
+.preview-table th:first-child, .preview-table th:last-child { width: auto; }
+.preview-table td { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mapping-result > .field-label { margin-left: 18px; }
+#generated-yaml { width: calc(100% - 36px); min-height: 260px; margin: 0 18px; padding: 12px; border: 1px solid var(--border); border-radius: 4px; font: 11px/1.5 Consolas, monospace; resize: vertical; }
 
 @media (max-width: 980px) {
   .workspace-grid { grid-template-columns: 1fr; }
+  .mapping-workspace { grid-template-columns: 1fr; }
   .status-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .status-item { border-bottom: 1px solid var(--border); }
 }
@@ -189,5 +226,6 @@ td code { margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 10p
   .status-item { border-right: 0; }
   .workflow-actions { align-items: stretch; flex-direction: column; }
   .option-grid { grid-template-columns: 1fr; }
+  .mapping-actions { grid-template-columns: 1fr; }
   th:first-child { width: 48%; }
 }

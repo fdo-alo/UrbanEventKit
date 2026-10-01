@@ -100,6 +100,48 @@ class SchemaNormalizationTests(unittest.TestCase):
         self.assertEqual(normalized.event_id.tolist(), ["R-1"])
         validate_dataset(normalized, "risk_events")
 
+    def test_event_magnitude_preserves_unit_and_creates_normalized_value(self) -> None:
+        source = pd.DataFrame(
+            {
+                "id": ["A", "B"],
+                "date": ["2024-01-01", "2024-01-02"],
+                "type": ["fire", "fire"],
+                "intensity": [10, 30],
+                "lon": [-99.1, -99.2],
+                "lat": [19.4, 19.5],
+            }
+        )
+        config = {
+            "schema": "risk_events",
+            "source_city": "test_city",
+            "source_dataset": "fires",
+            "column_map": {
+                "id": "event_id",
+                "date": "event_date",
+                "type": "event_type",
+                "intensity": "event_magnitude",
+            },
+            "constant_columns": {"event_magnitude_unit": "hectares"},
+            "numeric_normalizations": {
+                "event_magnitude": {
+                    "method": "min_max",
+                    "output_column": "event_magnitude_normalized",
+                }
+            },
+            "geometry": {
+                "type": "coordinate_columns",
+                "longitude_column": "lon",
+                "latitude_column": "lat",
+                "crs": "EPSG:4326",
+            },
+        }
+
+        normalized = normalize_dataset(source, config)
+        validate_dataset(normalized, "risk_events")
+
+        self.assertEqual(normalized.event_magnitude_unit.tolist(), ["hectares"] * 2)
+        self.assertEqual(normalized.event_magnitude_normalized.tolist(), [0.0, 1.0])
+
     def test_city_contract_requires_explicit_core_roles(self) -> None:
         config = load_city_config(
             "config/cities/san_francisco/datasets.yaml"

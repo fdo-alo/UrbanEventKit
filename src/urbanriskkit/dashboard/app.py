@@ -1,14 +1,23 @@
 from __future__ import annotations
 
 import re
+import shutil
+from copy import deepcopy
+from tempfile import TemporaryDirectory
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import yaml
-from flask import Flask, abort, jsonify, render_template, request
+from flask import Flask, abort, jsonify, render_template, request, send_file
+from werkzeug.utils import secure_filename
 
 from urbanriskkit.dashboard.jobs import JobManager
+from urbanriskkit.dashboard.mapping import (
+    inspect_dataset_source,
+    preview_adapter,
+    schema_mapping_options,
+)
 from urbanriskkit.pipeline_config import load_city_config
 from urbanriskkit.status import (
     DEFAULT_CONFIG_ROOT,
@@ -39,7 +48,7 @@ def create_app(
 
     app = Flask(__name__)
     app.config.update(
-        MAX_CONTENT_LENGTH=1024 * 1024,
+        MAX_CONTENT_LENGTH=256 * 1024 * 1024,
         PROJECT_ROOT=project_root,
         CONFIG_ROOT=config_root,
         TEMPLATES_AUTO_RELOAD=True,
@@ -54,6 +63,90 @@ def create_app(
             cities=inspect_cities(config_root, project_root),
         )
 
+    @app.get("/cities/new")
+    def new_city():
+        return render_template("new_city.html")
+
+    @app.post("/api/cities/create")
+    def create_city():
+        city = request.form.get("city", "").strip()
+        if not CITY_SLUG_PATTERN.fullmatch(city):
+            return jsonify(error="Use lowercase letters, numbers, hyphens, or underscores for the city identifier."), 422
+        destination = config_root / city / "datasets.yaml"
+        raw_root = project_root / "data_raw" / city
+        if _find_city_config(city, config_root) or destination.parent.exists() or raw_root.exists():
+            return jsonify(error="This city or its source directory already exists. Choose another identifier."), 409
+        created_raw = False
+        created_config = False
+        try:
+            with TemporaryDirectory() as temporary_directory:
+                staging = Path(temporary_directory)
+                sources = {}
+                for role, schema in (("boundary", "boundary"), ("events", "risk_events"), ("assets", "asset_points")):
+                    uploaded = request.files.get(role)
+                    if uploaded is None or not uploaded.filename:
+                        if role == "assets":
+                            continue
+                        raise ValueError(f"Select a {role} file.")
+                    suffix = Path(secure_filename(uploaded.filename)).suffix.lower()
+                    formats = {".csv": "csv", ".geojson": "geojson", ".json": "geojson", ".gpkg": "gpkg"}
+                    if suffix not in formats or (role == "boundary" and suffix == ".csv"):
+                        raise ValueError(f"Unsupported {role} file format. JSON files must contain GeoJSON.")
+                    path = staging / f"{role}{suffix}"
+                    uploaded.save(path)
+                    sources[role] = {"local_path": path.as_posix(), "format": formats[suffix], "schema": schema,
+                                     "source_city": city, "source_dataset": role,
+                                     "geometry": {"type": "existing_geometry", "crs": "EPSG:4326"}, "column_map": {}}
+
+                import geopandas as gpd
+                boundary = gpd.read_file(sources["boundary"]["local_path"])
+                if boundary.empty or boundary.crs is None or boundary.geometry.isna().any() or boundary.geometry.is_empty.any():
+                    raise ValueError("The boundary must contain non-empty polygons and a coordinate reference system.")
+                if not boundary.geom_type.isin(["Polygon", "MultiPolygon"]).all() or not boundary.is_valid.all():
+                    raise ValueError("The boundary must contain valid Polygon or MultiPolygon geometries.")
+                analysis_crs = request.form.get("analysis_crs", "").strip() or boundary.estimate_utm_crs()
+                if analysis_crs is None:
+                    raise ValueError("Unable to infer the analysis CRS. Enter a projected CRS.")
+                sources["boundary"]["geometry"]["crs"] = boundary.crs.to_string()
+                sources["boundary"]["combine_geometry"] = "union_all"
+                for role in ("events", "assets"):
+                    if role in sources:
+                        inspection = inspect_dataset_source(sources[role])
+                        if not inspection["row_sample_size"]:
+                            raise ValueError(f"The {role} file is empty.")
+                        sources[role]["mapping_status"] = "pending"
+                for role, source in sources.items():
+                    source["local_path"] = f"data_raw/{city}/{Path(source['local_path']).name}"
+                config = {"city": city, "display_name": request.form.get("display_name", "").strip() or city,
+                          "default_crs": "EPSG:4326", "analysis_crs": str(analysis_crs),
+                          "boundary": sources.pop("boundary"), "datasets": sources,
+                          "pipeline": {"feature_profile": "events_and_assets" if "assets" in sources else "event_only",
+                                       "dataset_roles": {"events": "events", "assets": "assets" if "assets" in sources else None},
+                                       "cell_size": 500}}
+                _validate_mapping_draft(config)
+                validate_managed_paths(config, project_root)
+                raw_root.mkdir(parents=True, exist_ok=False)
+                created_raw = True
+                for path in staging.iterdir():
+                    shutil.copyfile(path, raw_root / path.name)
+                destination.parent.mkdir(parents=True, exist_ok=False)
+                created_config = True
+                _write_city_config(destination, config)
+            return jsonify(ok=True, redirect=f"/cities/{city}/datasets/events/map")
+        except Exception as exc:
+            if created_config:
+                shutil.rmtree(destination.parent)
+            if created_raw:
+                shutil.rmtree(raw_root)
+            return jsonify(error=str(exc)), 422
+
+    @app.get("/api/cities/<city>/configuration")
+    def download_city_configuration(city: str):
+        config_path = _find_city_config(city, config_root)
+        if config_path is None:
+            abort(404)
+        return send_file(config_path, as_attachment=True, download_name=f"{city}-datasets.yaml")
+
     @app.get("/cities/<city>")
     def city_detail(city: str):
         config_path = _find_city_config(city, config_root)
@@ -66,7 +159,155 @@ def create_app(
             workflow_steps=workflow_catalog(),
             presets=WORKFLOW_PRESETS,
             baseline_options=_baseline_form_options(config),
+            datasets=_dataset_summaries(config),
         )
+
+    @app.get("/cities/<city>/datasets/<dataset_name>/map")
+    def dataset_mapper(city: str, dataset_name: str):
+        config_path = _find_city_config(city, config_root)
+        if config_path is None:
+            abort(404)
+        config = load_city_config(config_path)
+        dataset_config = config.get("datasets", {}).get(dataset_name)
+        if dataset_config is None:
+            abort(404)
+        try:
+            inspection = inspect_dataset_source(dataset_config)
+            inspection_error = None
+        except Exception as exc:
+            inspection = None
+            inspection_error = str(exc)
+        return render_template(
+            "mapper.html",
+            city=city,
+            display_name=config.get("display_name", city),
+            dataset_name=dataset_name,
+            dataset_config=dataset_config,
+            schema_options=_mapping_options(dataset_config),
+            inspection=inspection,
+            inspection_error=inspection_error,
+        )
+
+    @app.get("/api/cities/<city>/datasets/<dataset_name>/inspect")
+    def inspect_dataset(city: str, dataset_name: str):
+        try:
+            _, dataset_config = _get_dataset_config(
+                city, dataset_name, config_root
+            )
+            return jsonify(inspect_dataset_source(dataset_config))
+        except FileNotFoundError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except Exception as exc:
+            return jsonify({"error": str(exc)}), 422
+
+    @app.post("/api/cities/<city>/datasets/upload")
+    def upload_city_dataset(city: str):
+        uploaded = request.files.get("dataset")
+        dataset_name = str(request.form.get("dataset_name", "")).strip()
+        schema_name = str(request.form.get("schema", "")).strip()
+        if uploaded is None or not uploaded.filename:
+            return jsonify({"ok": False, "error": "Select a dataset file."}), 400
+        if not CITY_SLUG_PATTERN.fullmatch(dataset_name):
+            return jsonify(
+                {
+                    "ok": False,
+                    "error": "Dataset name must use lowercase letters, numbers, hyphens, or underscores.",
+                }
+            ), 422
+        if schema_name not in {"risk_events", "asset_points", "area_covariates"}:
+            return jsonify({"ok": False, "error": "Unsupported dataset contract."}), 422
+
+        config_path = _find_city_config(city, config_root)
+        if config_path is None:
+            return jsonify({"ok": False, "error": "City not found."}), 404
+        filename = secure_filename(uploaded.filename)
+        suffix = Path(filename).suffix.lower()
+        format_by_suffix = {
+            ".csv": "csv",
+            ".geojson": "geojson",
+            ".json": "geojson",
+            ".gpkg": "gpkg",
+        }
+        file_format = format_by_suffix.get(suffix)
+        if file_format is None:
+            return jsonify(
+                {"ok": False, "error": "Use CSV, GeoJSON, JSON, or GeoPackage."}
+            ), 422
+
+        try:
+            config = load_city_config(config_path)
+            if dataset_name in config.get("datasets", {}):
+                raise ValueError(f"Dataset '{dataset_name}' already exists.")
+            destination = project_root / "data_raw" / city / f"{dataset_name}{suffix}"
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.exists():
+                raise ValueError(
+                    f"A source file already exists for dataset '{dataset_name}'."
+                )
+            uploaded.save(destination)
+            relative_path = destination.relative_to(project_root).as_posix()
+            config["datasets"][dataset_name] = {
+                "local_path": relative_path,
+                "format": file_format,
+                "schema": schema_name,
+                "source_city": city,
+                "source_dataset": dataset_name,
+                "mapping_status": "pending",
+                "geometry": {
+                    "type": "existing_geometry",
+                    "crs": str(config.get("default_crs", "EPSG:4326")),
+                },
+                "column_map": {},
+            }
+            if schema_name == "asset_points" and request.form.get("use_as_assets") == "true":
+                config["pipeline"]["dataset_roles"]["assets"] = dataset_name
+                config["pipeline"]["feature_profile"] = "events_and_assets"
+            _write_city_config(config_path, config)
+            return jsonify(
+                {
+                    "ok": True,
+                    "redirect": f"/cities/{city}/datasets/{dataset_name}/map",
+                }
+            )
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 422
+
+    @app.post("/api/cities/<city>/datasets/<dataset_name>/preview-mapping")
+    def preview_dataset_mapping(city: str, dataset_name: str):
+        try:
+            _, dataset_config = _get_dataset_config(
+                city, dataset_name, config_root
+            )
+            payload = request.get_json(silent=True) or {}
+            return jsonify(preview_adapter(dataset_config, payload))
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 422
+
+    @app.post("/api/cities/<city>/datasets/<dataset_name>/save-mapping")
+    def save_dataset_mapping(city: str, dataset_name: str):
+        try:
+            config_path, dataset_config = _get_dataset_config(
+                city, dataset_name, config_root
+            )
+            payload = request.get_json(silent=True) or {}
+            preview = preview_adapter(dataset_config, payload)
+            config = load_city_config(config_path)
+            config["datasets"][dataset_name] = preview["adapter"]
+            clean_config = _strip_runtime_metadata(config)
+            pending = [name for name, adapter in clean_config["datasets"].items()
+                       if adapter.get("mapping_status") == "pending"]
+            _validate_mapping_draft(clean_config)
+            _write_city_config(config_path, clean_config)
+            return jsonify(
+                {
+                    "ok": True,
+                    "message": f"Saved adapter for {dataset_name}.",
+                    "redirect": f"/cities/{city}/datasets/{pending[0]}/map" if pending else f"/cities/{city}",
+                    "yaml": preview["yaml"],
+                }
+            )
+        except Exception as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 422
 
     @app.get("/api/cities/<city>/status")
     def city_status(city: str):
@@ -181,6 +422,8 @@ def create_app(
 
 
 def _find_city_config(city: str, config_root: Path) -> Path | None:
+    if not CITY_SLUG_PATTERN.fullmatch(city):
+        return None
     direct = config_root / city / "datasets.yaml"
     if direct.exists() and not direct.parent.name.startswith("_"):
         return direct
@@ -192,6 +435,81 @@ def _find_city_config(city: str, config_root: Path) -> Path | None:
         except Exception:
             continue
     return None
+
+
+def _get_dataset_config(
+    city: str,
+    dataset_name: str,
+    config_root: Path,
+) -> tuple[Path, dict[str, Any]]:
+    config_path = _find_city_config(city, config_root)
+    if config_path is None:
+        raise ValueError("City not found.")
+    config = load_city_config(config_path)
+    dataset_config = config.get("datasets", {}).get(dataset_name)
+    if dataset_config is None:
+        raise ValueError("Dataset not found.")
+    return config_path, dataset_config
+
+
+def _dataset_summaries(config: dict[str, Any]) -> list[dict[str, str]]:
+    return [
+        {
+            "name": name,
+            "schema": str(dataset.get("schema", "unknown")),
+            "format": str(dataset.get("format", "unknown")),
+            "local_path": str(dataset.get("local_path", "")),
+            "mapping_status": str(dataset.get("mapping_status", "ready")),
+        }
+        for name, dataset in config.get("datasets", {}).items()
+    ]
+
+
+def _mapping_options(dataset_config: dict[str, Any]) -> list[dict[str, Any]]:
+    options = schema_mapping_options(dataset_config["schema"])
+    known = {option["name"] for option in options}
+    for target in dataset_config.get("column_map", {}).values():
+        if target not in known:
+            options.append(
+                {
+                    "name": target,
+                    "dtype": "source",
+                    "required": False,
+                    "nullable": True,
+                }
+            )
+            known.add(target)
+    return options
+
+
+def _strip_runtime_metadata(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            key: _strip_runtime_metadata(item)
+            for key, item in value.items()
+            if not str(key).startswith("_")
+        }
+    if isinstance(value, list):
+        return [_strip_runtime_metadata(item) for item in value]
+    return value
+
+
+def _write_city_config(config_path: Path, config: dict[str, Any]) -> None:
+    clean_config = _strip_runtime_metadata(config)
+    temporary_path = config_path.with_suffix(".yaml.tmp")
+    temporary_path.write_text(
+        yaml.safe_dump(clean_config, sort_keys=False, allow_unicode=True),
+        encoding="utf-8",
+    )
+    temporary_path.replace(config_path)
+
+
+def _validate_mapping_draft(config: dict[str, Any]) -> None:
+    """Validate structure while keeping unfinished adapters blocked for workflows."""
+    candidate = deepcopy(config)
+    for adapter in candidate.get("datasets", {}).values():
+        adapter.pop("mapping_status", None)
+    validate_city_config(candidate)
 
 
 def _baseline_form_options(config: dict[str, Any]) -> dict[str, Any]:

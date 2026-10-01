@@ -1,13 +1,111 @@
 from __future__ import annotations
 
 import io
+import tempfile
 import unittest
+from pathlib import Path
+
+import yaml
 
 from urbanriskkit.dashboard import create_app
 from urbanriskkit.dashboard.app import _baseline_form_options, _parse_baseline_options
+from urbanriskkit.pipeline_config import load_city_config
+from urbanriskkit.validation import validate_city_config
 
 
 class DashboardTests(unittest.TestCase):
+    @staticmethod
+    def _city_sources(include_assets=False):
+        boundary = b'{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[[-99.2,19.3],[-99.0,19.3],[-99.0,19.5],[-99.2,19.5],[-99.2,19.3]]]}}]}'
+        data = {
+            "city": "test_city", "display_name": "Test City",
+            "boundary": (io.BytesIO(boundary), "boundary.geojson"),
+            "events": (io.BytesIO(b"id,date,kind,lon,lat\nE1,2024-01-01,fire,-99.1,19.4\n"), "events.csv"),
+        }
+        if include_assets:
+            data["assets"] = (io.BytesIO(b"id,kind,lon,lat\nA1,station,-99.1,19.4\n"), "assets.csv")
+        return data
+
+    def test_create_city_maps_required_events_and_optional_assets(self):
+        for include_assets in (False, True):
+            with self.subTest(assets=include_assets), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                client = create_app(project_root=root).test_client()
+                page = client.get("/cities/new")
+                self.assertEqual(page.status_code, 200)
+                self.assertIn(b"Events", page.data)
+                response = client.post("/api/cities/create", data=self._city_sources(include_assets))
+                self.assertEqual(response.status_code, 200, response.get_json())
+                config_path = root / "config/cities/test_city/datasets.yaml"
+                config = load_city_config(config_path)
+                self.assertEqual(config["pipeline"]["feature_profile"], "events_and_assets" if include_assets else "event_only")
+                self.assertEqual(config["pipeline"]["dataset_roles"]["assets"], "assets" if include_assets else None)
+                self.assertEqual(config["analysis_crs"], "EPSG:32614")
+                with self.assertRaisesRegex(ValueError, "requires column mapping"):
+                    validate_city_config(config)
+                mapper = client.get(response.get_json()["redirect"])
+                self.assertEqual(mapper.status_code, 200)
+                geometry = {"type": "coordinate_columns", "longitude_column": "lon", "latitude_column": "lat", "crs": "EPSG:4326"}
+                save = client.post("/api/cities/test_city/datasets/events/save-mapping", json={
+                    "column_map": {"id": "event_id", "date": "event_date", "kind": "event_type"},
+                    "geometry": geometry, "magnitude_normalization": {"method": "none"},
+                })
+                self.assertEqual(save.status_code, 200, save.get_json())
+                if include_assets:
+                    self.assertEqual(save.get_json()["redirect"], "/cities/test_city/datasets/assets/map")
+                    with self.assertRaisesRegex(ValueError, "requires column mapping"):
+                        validate_city_config(load_city_config(config_path))
+                    save = client.post("/api/cities/test_city/datasets/assets/save-mapping", json={
+                        "column_map": {"id": "asset_id", "kind": "asset_type"}, "geometry": geometry,
+                    })
+                    self.assertEqual(save.status_code, 200, save.get_json())
+                self.assertEqual(save.get_json()["redirect"], "/cities/test_city")
+                validate_city_config(load_city_config(config_path))
+                download = client.get("/api/cities/test_city/configuration")
+                self.assertEqual(download.status_code, 200)
+                self.assertIn("attachment", download.headers["Content-Disposition"])
+                self.assertEqual(yaml.safe_load(download.data)["city"], "test_city")
+                download.close()
+                if not include_assets:
+                    added = client.post("/api/cities/test_city/datasets/upload", data={
+                        "dataset_name": "stations", "schema": "asset_points", "use_as_assets": "true",
+                        "dataset": (io.BytesIO(b"id,kind,lon,lat\nA1,station,-99.1,19.4\n"), "assets.csv"),
+                    })
+                    self.assertEqual(added.status_code, 200, added.get_json())
+                    config = load_city_config(config_path)
+                    self.assertEqual(config["pipeline"]["feature_profile"], "events_and_assets")
+                    self.assertEqual(config["pipeline"]["dataset_roles"]["assets"], "stations")
+                    saved_asset = client.post("/api/cities/test_city/datasets/stations/save-mapping", json={
+                        "column_map": {"id": "asset_id", "kind": "asset_type"}, "geometry": geometry,
+                    })
+                    self.assertEqual(saved_asset.status_code, 200, saved_asset.get_json())
+                    validate_city_config(load_city_config(config_path))
+                duplicate = client.post("/api/cities/create", data=self._city_sources())
+                self.assertEqual(duplicate.status_code, 409)
+
+    def test_create_city_rejects_invalid_sources_without_writing_config(self):
+        for invalid in ("missing_events", "bad_boundary", "empty_events", "bad_crs", "invalid_city", "bad_assets"):
+            with self.subTest(invalid=invalid), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                client = create_app(project_root=root).test_client()
+                data = self._city_sources()
+                if invalid == "missing_events":
+                    del data["events"]
+                elif invalid == "bad_boundary":
+                    data["boundary"] = (io.BytesIO(b'{"type":"FeatureCollection","features":[]}'), "boundary.geojson")
+                elif invalid == "empty_events":
+                    data["events"] = (io.BytesIO(b"id,date,kind,lon,lat\n"), "events.csv")
+                elif invalid == "bad_crs":
+                    data["analysis_crs"] = "EPSG:4326"
+                elif invalid == "invalid_city":
+                    data["city"] = "../outside"
+                elif invalid == "bad_assets":
+                    data["assets"] = (io.BytesIO(b"not a GeoPackage"), "assets.gpkg")
+                response = client.post("/api/cities/create", data=data)
+                self.assertEqual(response.status_code, 422, response.get_json())
+                self.assertFalse((root / "data_raw/test_city").exists())
+                self.assertFalse((root / "config/cities/test_city").exists())
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = create_app()
@@ -23,7 +121,151 @@ class DashboardTests(unittest.TestCase):
         self.assertIn(b"Workflow", detail.data)
         self.assertIn(b"Copy path", detail.data)
         self.assertIn(b"data-stage-detail", detail.data)
+        self.assertIn(b"Dataset adapters", detail.data)
+        self.assertIn(b"Map columns", detail.data)
         self.assertNotIn(b"Open Folder", detail.data)
+
+    def test_dataset_mapper_renders_existing_column_mapping(self) -> None:
+        response = self.client.get(
+            "/cities/mexico_city/datasets/water_reports_current/map"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Assign canonical meaning", response.data)
+        self.assertIn(b"fecha_reporte", response.data)
+        self.assertIn(b'value="event_date" selected', response.data)
+        self.assertIn(b"Validate preview", response.data)
+
+    def test_mapping_preview_validates_existing_dataset_adapter(self) -> None:
+        config = load_city_config("config/cities/mexico_city/datasets.yaml")
+        dataset = config["datasets"]["water_reports_current"]
+        response = self.client.post(
+            "/api/cities/mexico_city/datasets/water_reports_current/preview-mapping",
+            json={
+                "column_map": dataset["column_map"],
+                "geometry": dataset["geometry"],
+                "magnitude_normalization": {"method": "none"},
+            },
+        )
+        payload = response.get_json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(payload["ok"])
+        self.assertGreater(payload["normalized_rows"], 0)
+        self.assertIn("event_date", payload["normalized_columns"])
+        self.assertIn("column_map:", payload["yaml"])
+
+    def test_upload_dataset_creates_pending_adapter_and_opens_mapper(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            project_root = Path(temporary_directory)
+            city_root = project_root / "config" / "cities" / "test_city"
+            city_root.mkdir(parents=True)
+            config_path = city_root / "datasets.yaml"
+            config_path.write_text(
+                yaml.safe_dump(
+                    {
+                        "city": "test_city",
+                        "display_name": "Test City",
+                        "default_crs": "EPSG:4326",
+                        "analysis_crs": "EPSG:32614",
+                        "boundary": {
+                            "local_path": "data_raw/test_city/boundary.geojson",
+                            "format": "geojson",
+                            "schema": "boundary",
+                            "geometry": {
+                                "type": "existing_geometry",
+                                "crs": "EPSG:4326",
+                            },
+                        },
+                        "datasets": {
+                            "existing_events": {
+                                "local_path": "data_raw/test_city/existing.csv",
+                                "format": "csv",
+                                "schema": "risk_events",
+                                "source_city": "test_city",
+                                "source_dataset": "existing_events",
+                                "geometry": {
+                                    "type": "coordinate_columns",
+                                    "longitude_column": "lon",
+                                    "latitude_column": "lat",
+                                    "crs": "EPSG:4326",
+                                },
+                                "column_map": {},
+                            }
+                        },
+                        "pipeline": {
+                            "feature_profile": "event_only",
+                            "dataset_roles": {
+                                "events": "existing_events",
+                                "assets": None,
+                            },
+                        },
+                    },
+                    sort_keys=False,
+                ),
+                encoding="utf-8",
+            )
+            app = create_app(
+                project_root=project_root,
+                config_root=project_root / "config" / "cities",
+            )
+            app.config.update(TESTING=True)
+            client = app.test_client()
+
+            response = client.post(
+                "/api/cities/test_city/datasets/upload",
+                data={
+                    "dataset_name": "fire_incidents",
+                    "schema": "risk_events",
+                    "dataset": (
+                        io.BytesIO(b"incident_id,reported_at,kind,lon,lat\nF-1,2024-01-01,fire,-99.1,19.4\n"),
+                        "incidents.csv",
+                    ),
+                },
+                content_type="multipart/form-data",
+            )
+            payload = response.get_json()
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                payload["redirect"],
+                "/cities/test_city/datasets/fire_incidents/map",
+            )
+            saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            adapter = saved["datasets"]["fire_incidents"]
+            self.assertEqual(adapter["mapping_status"], "pending")
+            self.assertEqual(adapter["schema"], "risk_events")
+            self.assertTrue(
+                (project_root / adapter["local_path"]).is_file()
+            )
+
+            mapper = client.get(payload["redirect"])
+            self.assertEqual(mapper.status_code, 200)
+            self.assertIn(b"reported_at", mapper.data)
+            self.assertIn(b'value="coordinate_columns" selected', mapper.data)
+
+            save = client.post(
+                "/api/cities/test_city/datasets/fire_incidents/save-mapping",
+                json={
+                    "column_map": {
+                        "incident_id": "event_id",
+                        "reported_at": "event_date",
+                        "kind": "event_type",
+                    },
+                    "geometry": {
+                        "type": "coordinate_columns",
+                        "longitude_column": "lon",
+                        "latitude_column": "lat",
+                        "crs": "EPSG:4326",
+                    },
+                    "magnitude_normalization": {"method": "none"},
+                },
+            )
+            self.assertEqual(save.status_code, 200, save.get_json())
+            saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+            adapter = saved["datasets"]["fire_incidents"]
+            self.assertNotIn("mapping_status", adapter)
+            self.assertEqual(adapter["column_map"]["reported_at"], "event_date")
 
     def test_status_api_returns_stages_and_outputs(self) -> None:
         response = self.client.get("/api/cities/san_francisco/status")

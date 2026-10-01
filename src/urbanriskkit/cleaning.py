@@ -137,6 +137,52 @@ def apply_value_map(
     return df
 
 
+def add_constant_columns(
+    df: pd.DataFrame | gpd.GeoDataFrame,
+    constants: dict[str, object] | None,
+) -> pd.DataFrame | gpd.GeoDataFrame:
+    """Add canonical metadata values declared by a dataset adapter."""
+    if not constants:
+        return df
+    result = df.copy()
+    for column, value in constants.items():
+        result[column] = value
+    return result
+
+
+def apply_numeric_normalizations(
+    df: pd.DataFrame | gpd.GeoDataFrame,
+    normalizations: dict[str, dict] | None,
+) -> pd.DataFrame | gpd.GeoDataFrame:
+    """Create reproducible normalized numeric columns from canonical values."""
+    if not normalizations:
+        return df
+    result = df.copy()
+    for source_column, settings in normalizations.items():
+        if source_column not in result.columns:
+            raise ValueError(
+                f"Numeric normalization references missing column: {source_column}"
+            )
+        method = settings.get("method", "min_max")
+        output_column = settings.get(
+            "output_column", f"{source_column}_normalized"
+        )
+        values = pd.to_numeric(result[source_column], errors="coerce")
+        if method == "min_max":
+            minimum = values.min()
+            maximum = values.max()
+        elif method == "fixed_range":
+            minimum = float(settings["minimum"])
+            maximum = float(settings["maximum"])
+        else:
+            raise ValueError(f"Unsupported numeric normalization method: {method}")
+        if pd.isna(minimum) or pd.isna(maximum) or maximum <= minimum:
+            result[output_column] = 0.0
+        else:
+            result[output_column] = ((values - minimum) / (maximum - minimum)).clip(0, 1)
+    return result
+
+
 def build_geometry(
     df: pd.DataFrame | gpd.GeoDataFrame,
     geometry_config: dict,
@@ -224,6 +270,8 @@ def normalize_dataset(
 
     gdf = apply_value_map(gdf, dataset_config.get("value_map"))
 
+    gdf = add_constant_columns(gdf, dataset_config.get("constant_columns"))
+
     gdf = add_source_metadata(
         gdf,
         source_city=dataset_config["source_city"],
@@ -235,5 +283,9 @@ def normalize_dataset(
 
     gdf = build_geometry(gdf, dataset_config["geometry"])
     gdf = coerce_schema_types(gdf, dataset_config["schema"])
+    gdf = apply_numeric_normalizations(
+        gdf,
+        dataset_config.get("numeric_normalizations"),
+    )
 
     return gdf

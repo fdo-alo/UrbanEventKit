@@ -18,6 +18,23 @@ columns:
     nullable: true
     coerce: true
     required: false
+  event_magnitude:
+    dtype: number
+    nullable: true
+    coerce: true
+    required: false
+  event_magnitude_unit:
+    dtype: string
+    nullable: true
+    coerce: true
+    required: false
+  event_magnitude_normalized:
+    dtype: number
+    nullable: true
+    coerce: true
+    minimum: 0
+    maximum: 1
+    required: false
   source_city:
     dtype: string
     nullable: false
@@ -29,4 +46,3 @@ columns:
   geometry:
     dtype: geometry
     nullable: false
-

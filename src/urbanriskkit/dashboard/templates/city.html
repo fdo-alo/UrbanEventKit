@@ -16,6 +16,32 @@
 <div class="message message-error">{{ city_status.validation_error }}</div>
 {% endif %}
 
+<section class="adapter-panel">
+  <div class="section-heading">
+    <div>
+      <p class="eyebrow">Data contract</p>
+      <h2>Dataset adapters</h2>
+      <p>Map source columns to canonical event, asset, or area fields before running workflows.</p>
+    </div>
+    <div class="artifact-actions">
+      <a class="button" href="{{ url_for('download_city_configuration', city=city_status.city) }}">Download city YAML</a>
+      <button class="button button-primary" type="button" data-open-dataset-upload>Add dataset</button>
+    </div>
+  </div>
+  <div class="adapter-grid">
+    {% for dataset in datasets %}
+    <article class="adapter-card">
+      <div>
+        <strong>{{ dataset.name }}</strong>
+        <span>{{ dataset.schema }} · {{ dataset.format }}{% if dataset.mapping_status == 'pending' %} · mapping required{% endif %}</span>
+        <code title="{{ dataset.local_path }}">{{ dataset.local_path }}</code>
+      </div>
+      <a class="button button-small" href="{{ url_for('dataset_mapper', city=city_status.city, dataset_name=dataset.name) }}">Map columns</a>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
 <section class="status-strip" id="status-strip">
   {% for stage in city_status.stages %}
   {% set availability = city_status.workflow_availability[stage.key] %}
@@ -165,4 +191,36 @@
     </div>
   </section>
 </div>
+
+<dialog id="dataset-upload-dialog" class="dialog">
+  <form id="dataset-upload-form" enctype="multipart/form-data" data-city="{{ city_status.city }}">
+    <div class="dialog-header">
+      <h2>Add source dataset</h2>
+      <button class="icon-button" type="button" aria-label="Close" data-close-dataset-upload>&times;</button>
+    </div>
+    <label class="field-label" for="dataset-name">Dataset name</label>
+    <input id="dataset-name" name="dataset_name" pattern="[a-z0-9][a-z0-9_-]*" placeholder="fire_incidents" required>
+    <label class="field-label" for="dataset-contract">Canonical contract</label>
+    <select id="dataset-contract" name="schema" required>
+      <option value="risk_events">Events</option>
+      <option value="asset_points">Point assets</option>
+      <option value="area_covariates">Area covariates</option>
+    </select>
+    <div id="dataset-assets-role" hidden>
+      <label class="check-row compact-check">
+        <input name="use_as_assets" type="checkbox" value="true">
+        <span>Use this dataset as the analysis assets</span>
+      </label>
+      <p class="field-help">Switches to events-and-assets mode and replaces any current assets selection. Workflows remain blocked until its mapping is saved.</p>
+    </div>
+    <label class="field-label" for="dataset-file">CSV, GeoJSON, JSON, or GeoPackage</label>
+    <input id="dataset-file" name="dataset" type="file" accept=".csv,.geojson,.json,.gpkg" required>
+    <p class="field-help">After upload, you will map source columns and validate a normalized preview before the adapter is saved.</p>
+    <div id="dataset-upload-error" class="message message-error" hidden></div>
+    <div class="dialog-actions">
+      <button class="button" type="button" data-close-dataset-upload>Cancel</button>
+      <button class="button button-primary" type="submit">Upload and map</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}

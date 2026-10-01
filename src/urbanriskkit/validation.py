@@ -84,6 +84,12 @@ def validate_column_types(
                 f"'{column}' contains {int(series.duplicated().sum())} duplicate values"
             )
 
+        numeric = pd.to_numeric(series, errors="coerce")
+        if rules.get("minimum") is not None and (numeric.dropna() < rules["minimum"]).any():
+            errors.append(f"'{column}' contains values below {rules['minimum']}")
+        if rules.get("maximum") is not None and (numeric.dropna() > rules["maximum"]).any():
+            errors.append(f"'{column}' contains values above {rules['maximum']}")
+
         expected = rules.get("dtype")
         valid = {
             "string": pandas_types.is_string_dtype(series.dtype),
@@ -290,6 +296,10 @@ def validate_config_structure(config: dict, *, allow_draft: bool = False) -> Non
     for context, dataset_config in configured_items:
         if not isinstance(dataset_config, dict):
             raise ValueError(f"{context} must be a mapping.")
+        if dataset_config.get("mapping_status") == "pending":
+            raise ValueError(
+                f"{context} requires column mapping before workflows can run."
+            )
         required_key = (
             "required_boundary_keys"
             if context == "boundary"
