@@ -88,6 +88,21 @@ def _ablation(
     run_monthly_ablation_evaluation(config_path, options=options)
 
 
+def _forecast(config_path, overwrite, options=None):
+    from urbanriskkit.forecasting import run_forecast
+    run_forecast(config_path, options=options)
+
+
+def _forecast_validation(config_path, overwrite, options=None):
+    from urbanriskkit.forecast_validation import run_forecast_validation
+    run_forecast_validation(config_path, options=options)
+
+
+def _forecast_refresh(config_path, overwrite, options=None):
+    from urbanriskkit.refresh import refresh_forecast
+    refresh_forecast(config_path)
+
+
 WORKFLOW_STEPS: dict[str, WorkflowStep] = {
     "download": WorkflowStep(
         "download",
@@ -148,11 +163,25 @@ WORKFLOW_STEPS: dict[str, WorkflowStep] = {
         _ablation,
         experimental=True,
     ),
+    "forecast": WorkflowStep(
+        "forecast", "Generate future forecast",
+        "Train on completed historical windows and forecast future counts and cell priorities.",
+        ("intermediate",), _forecast,
+    ),
+    "forecast_validation": WorkflowStep(
+        "forecast_validation", "Validate forecast", "Score a saved forecast and replay historical forecasts against observed events.",
+        ("intermediate",), _forecast_validation,
+    ),
+    "forecast_refresh": WorkflowStep(
+        "forecast_refresh", "Refresh forecast sources", "Check source snapshots and update the forecast when inputs change.",
+        (), _forecast_refresh,
+    ),
 }
 
 WORKFLOW_PRESETS = {
     "core": ("download", "intermediate", "grid", "baseline"),
     "modeling": ("supervised",),
+    "forecasting": ("forecast",),
     "experiments": ("monthly", "monthly_evaluation", "ablation"),
     "all": tuple(WORKFLOW_STEPS),
 }
@@ -219,6 +248,10 @@ def run_workflow_step(
         step = WORKFLOW_STEPS[step_key]
     except KeyError as exc:
         raise ValueError(f"Unknown workflow step: {step_key}") from exc
+    if step_key == "forecast_refresh":
+        # An operational source check must run even when the forecast is current.
+        step.runner(config_path, overwrite, options)
+        return
     from urbanriskkit.pipeline_config import load_city_config
     from urbanriskkit.manifests import (atomic_json, identity, manifest_path, manifest_valid,
                                        output_paths, provenance)

@@ -165,6 +165,12 @@ def get_dataset_names(
 
 
 ARTIFACT_DEFAULTS = {
+    "forecast_validation_csv": "outputs/reports/{city}/forecast_validation.csv",
+    "forecast_validation_report": "outputs/reports/{city}/forecast_validation.json",
+    "forecast_refresh_report": "outputs/reports/{city}/forecast_refresh.json",
+    "forecast_gpkg": "data_processed/{city}/forecast.gpkg",
+    "forecast_csv": "outputs/reports/{city}/forecast.csv",
+    "forecast_report": "outputs/reports/{city}/forecast.json",
     "intermediate_gpkg": "data_intermediate/{city}/intermediate.gpkg",
     "processed_gpkg": "data_processed/{city}/risk_grid.gpkg",
     "temporal_baseline_gpkg": "data_processed/{city}/temporal_baseline.gpkg",

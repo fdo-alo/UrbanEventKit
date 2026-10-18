@@ -226,7 +226,13 @@ def validate_config_structure(config: dict, *, allow_draft: bool = False) -> Non
         )
 
     enabled_workflows = pipeline_config.get("enabled_workflows")
+    for key in ("forecast_horizon_months", "forecast_history_months", "forecast_max_train_cutoffs", "forecast_backtest_count"):
+        if key in pipeline_config:
+            from urbanriskkit.forecasting import positive_integer
+            positive_integer(pipeline_config[key], key)
     supported_workflows = {
+        "forecast_validation", "forecast_refresh",
+        "forecast",
         "download",
         "intermediate",
         "grid",

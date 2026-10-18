@@ -163,6 +163,12 @@ a { color: inherit; }
 .job-logs { height: 190px; margin: 12px 0 0; padding: 10px; overflow: auto; background: #20252b; color: #d8e2e8; font: 11px/1.45 Consolas, monospace; white-space: pre-wrap; }
 
 .table-wrap { max-height: 640px; overflow: auto; }
+.forecast-table { table-layout: auto; min-width: 850px; }
+.forecast-table th:first-child, .forecast-table th:last-child { width: auto; }
+.forecast-table td { white-space: nowrap; }
+#forecast-controls > label { display: block; margin: 12px 0; }
+#forecast-controls select { max-width: 100%; }
+#forecast-controls input[type="number"] { width: 110px; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th, td { padding: 10px 12px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; font-size: 12px; }
 th { position: sticky; top: 0; z-index: 1; background: #f7f8f9; color: var(--muted); font-size: 10px; text-transform: uppercase; }

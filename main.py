@@ -93,6 +93,13 @@ def parse_args() -> argparse.Namespace:
         type=int,
         help="Override temporal baseline forecast horizons in months.",
     )
+    refresh = parser.add_mutually_exclusive_group()
+    refresh.add_argument("--refresh-forecast", action="store_true",
+                         help="Check sources and update the forecast once.")
+    refresh.add_argument("--watch-forecast", action="store_true",
+                         help="Continuously update forecasts when source data changes; Ctrl+C to stop.")
+    parser.add_argument("--poll-seconds", type=float, default=300,
+                        help="Source polling interval for --watch-forecast (default 300).")
 
     return parser.parse_args()
 
@@ -108,6 +115,8 @@ if __name__ == "__main__":
                 args.status,
                 args.steps,
                 args.experiments,
+                args.refresh_forecast,
+                args.watch_forecast,
             )
         )
     )
@@ -126,6 +135,17 @@ if __name__ == "__main__":
         raise SystemExit(0)
 
     config_path = args.config or get_city_config_path(args.city)
+
+    if args.refresh_forecast or args.watch_forecast:
+        from urbanriskkit.refresh import refresh_forecast, watch_forecast
+        try:
+            if args.watch_forecast:
+                watch_forecast(config_path, args.poll_seconds)
+            else:
+                refresh_forecast(config_path)
+        except KeyboardInterrupt:
+            print("Forecast watcher stopped.")
+        raise SystemExit(0)
 
     if args.status:
         status = inspect_city_config(config_path)

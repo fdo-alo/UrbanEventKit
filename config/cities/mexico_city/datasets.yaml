@@ -141,6 +141,9 @@ pipeline:
     - supervised
     - monthly
     - monthly_evaluation
+    - forecast
+    - forecast_validation
+    - forecast_refresh
   dataset_roles:
     events: water_reports_current
     assets: null

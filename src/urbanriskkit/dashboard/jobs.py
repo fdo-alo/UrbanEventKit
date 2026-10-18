@@ -102,12 +102,18 @@ class JobManager:
         with self._lock:
             from urbanriskkit.pipeline_config import load_city_config
             from urbanriskkit.manifests import output_paths
-            desired = {p.resolve() for step in planned_steps for p in output_paths(load_city_config(config_path), step)}
+            def write_paths(path, steps):
+                config = load_city_config(path)
+                expanded = set(steps)
+                if "forecast_refresh" in expanded:
+                    expanded.update(("download", "intermediate", "forecast"))
+                return {p.resolve() for step in expanded for p in output_paths(config, step)}
+            desired = write_paths(config_path, planned_steps)
             for existing in self._jobs.values():
                 if existing.status in {"running", "queued"}:
                     if Path(existing.config_path).resolve() == Path(config_path).resolve():
                         raise ValueError("This city already has an active job. Wait or cancel it first.")
-                    occupied = {p.resolve() for step in existing.planned_steps for p in output_paths(load_city_config(existing.config_path),step)}
+                    occupied = write_paths(existing.config_path, existing.planned_steps)
                     if desired & occupied:
                         raise ValueError("An active job writes to the same artifact paths.")
             self._jobs[job.id] = job

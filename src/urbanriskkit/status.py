@@ -18,6 +18,9 @@ ALL_WORKFLOW_KEYS = (
     "monthly",
     "monthly_evaluation",
     "ablation",
+    "forecast",
+    "forecast_validation",
+    "forecast_refresh",
 )
 
 
@@ -289,6 +292,7 @@ def _workflow_execution_notes(config: dict[str, Any]) -> dict[str, str]:
         )
     monthly_note = " ".join([feature_note, *optional_notes])
     return {
+        "forecast": feature_note + " Forecasts start after the latest observed day. Assets are treated as static; future weather is not required.",
         "supervised": feature_note,
         "monthly": monthly_note,
         "monthly_evaluation": monthly_note,
@@ -451,6 +455,18 @@ def _build_stage_statuses(
 
     stages.extend(
         [
+            *[_paths_status(key, label,
+                _configured_pipeline_paths(pipeline, keys, project_root), item_label="forecast outputs")
+              for key, label, keys in (
+                ("forecast_validation", "Forecast validation", ("forecast_validation_csv", "forecast_validation_report")),
+                ("forecast_refresh", "Forecast refresh", ("forecast_refresh_report",)),
+              )],
+            _paths_status(
+                "forecast", "Future forecast",
+                _configured_pipeline_paths(pipeline,
+                    ("forecast_gpkg", "forecast_csv", "forecast_report"), project_root),
+                item_label="forecast outputs",
+            ),
             _paths_status(
                 "baseline",
                 "Temporal baseline",

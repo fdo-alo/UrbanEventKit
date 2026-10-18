@@ -4,6 +4,7 @@ import pandas as pd
 import requests
 import os
 import tempfile
+import filecmp
 
 
 def resolve_local_path(dataset_config: dict) -> Path:
@@ -71,7 +72,11 @@ def download_dataset(dataset_config: dict, overwrite: bool = False):
             response.raise_for_status()
             for chunk in response.iter_content(chunk_size=1024*1024):
                 stream.write(chunk)
-        os.replace(temporary, local_path)
+        # Polling an unchanged remote snapshot must not invalidate all outputs.
+        if local_path.is_file() and filecmp.cmp(temporary, local_path, shallow=False):
+            print(f"Remote dataset unchanged: {local_path}")
+        else:
+            os.replace(temporary, local_path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

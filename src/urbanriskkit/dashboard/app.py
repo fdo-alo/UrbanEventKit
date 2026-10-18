@@ -55,6 +55,49 @@ def create_app(
         SEND_FILE_MAX_AGE_DEFAULT=0,
     )
     job_manager = JobManager(max_workers=2, state_dir=project_root / "outputs" / "jobs")
+    from urbanriskkit.dashboard.forecast import ForecastMonitors
+    forecast_monitors = ForecastMonitors(job_manager)
+    app.extensions["forecast_monitors"] = forecast_monitors
+
+    def forecast_config(city):
+        path = _find_city_config(city, config_root)
+        if path is None:
+            abort(404)
+        return path, load_city_config(path)
+
+    @app.get("/cities/<city>/forecast")
+    def forecast_page(city):
+        from urbanriskkit.dashboard.forecast import forecast_view
+        path, config = forecast_config(city)
+        return render_template("forecast.html", city=city, view=forecast_view(config),
+                               city_status=inspect_city_config(path, project_root),
+                               monitor=forecast_monitors.state(city))
+
+    @app.get("/api/cities/<city>/forecast/map.svg")
+    def forecast_map(city):
+        from urbanriskkit.dashboard.forecast import forecast_svg
+        _, config = forecast_config(city)
+        try:
+            return app.response_class(forecast_svg(config, request.args.get("run_id")), mimetype="image/svg+xml")
+        except FileNotFoundError:
+            abort(404)
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 422
+
+    @app.route("/api/cities/<city>/forecast/monitor", methods=["GET", "POST", "DELETE"])
+    def forecast_monitor(city):
+        path, config = forecast_config(city)
+        if request.method == "POST":
+            inspection = inspect_city_config(path, project_root)
+            if not inspection["workflow_availability"]["forecast_refresh"]["available"]:
+                return jsonify(error="Source refresh is unavailable for this city."), 422
+            try:
+                forecast_monitors.start(city, path, (request.get_json(silent=True) or {}).get("poll_seconds", 300))
+            except ValueError as exc:
+                return jsonify(error=str(exc)), 422
+        elif request.method == "DELETE":
+            forecast_monitors.stop(city)
+        return jsonify(forecast_monitors.state(city))
 
     @app.get("/")
     def index():
@@ -396,6 +439,17 @@ def create_app(
                     + ("To continue: " + " ".join(actions) if actions else "")
                 )
             step_options = {}
+            if "forecast_validation_options" in payload:
+                supplied = payload["forecast_validation_options"]
+                if not isinstance(supplied, dict) or set(supplied) - {"forecast_validation_run_id", "forecast_observed_through"}:
+                    raise ValueError("Invalid forecast validation options.")
+                if supplied.get("forecast_observed_through"):
+                    date.fromisoformat(supplied["forecast_observed_through"])
+                else:
+                    supplied.pop("forecast_observed_through", None)
+                from urbanriskkit.forecast_validation import selected_forecast_path
+                selected_forecast_path(config, supplied)
+                step_options["forecast_validation"] = supplied
             if "baseline" in planned_steps and "baseline_options" in payload:
                 step_options["baseline"] = _parse_baseline_options(
                     payload["baseline_options"]

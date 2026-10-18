@@ -11,11 +11,16 @@ from pathlib import Path
 from urbanriskkit.pipeline_config import effective_artifact_paths, metrics_by_cutoff_path
 
 DEPENDENCIES = {
+    "forecast_validation": ("intermediate",), "forecast_refresh": (),
+    "forecast": ("intermediate",),
     "download": (), "intermediate": ("download",), "grid": ("intermediate",),
     "baseline": ("intermediate",), "supervised": ("intermediate",),
     "monthly": ("intermediate",), "monthly_evaluation": ("monthly",), "ablation": ("monthly",),
 }
 OUTPUT_KEYS = {
+    "forecast_validation": ("forecast_validation_csv", "forecast_validation_report"),
+    "forecast_refresh": ("forecast_refresh_report", "forecast_report"),
+    "forecast": ("forecast_gpkg", "forecast_csv", "forecast_report"),
     "intermediate": ("intermediate_gpkg",), "grid": ("processed_gpkg",),
     "baseline": ("temporal_baseline_gpkg", "temporal_baseline_csv"),
     "supervised": ("supervised_gpkg", "supervised_csv"),
@@ -76,7 +81,9 @@ def provenance(config, step, options=None):
     else:
         common = {k: pipeline[k] for k in pipeline if k in
                   {"cell_size", "event_date_column", "feature_profile", "dataset_roles", "risk_grid_layer"}}
-        prefixes = {"grid": (), "baseline": ("temporal_baseline",),
+        prefixes = {"forecast_validation": ("forecast_",), "forecast_refresh": ("forecast_",),
+                    "forecast": ("forecast_horizon", "forecast_history", "forecast_max_train", "forecast_gpkg", "forecast_csv", "forecast_report"),
+                    "grid": (), "baseline": ("temporal_baseline",),
                     "supervised": ("supervised", "temporal_baseline_backtest"),
                     "monthly": ("monthly_supervised", "monthly_future", "wet_season", "auxiliary_event"),
                     "monthly_evaluation": ("monthly_train", "monthly_test", "monthly_temporal"),
@@ -87,6 +94,9 @@ def provenance(config, step, options=None):
         if step == "monthly":
             settings["weather"] = config.get("weather")
     code_root = Path(__file__).parent
+    if step == "forecast_validation":
+        from urbanriskkit.forecast_validation import selected_forecast_path
+        source_ids.append(identity(selected_forecast_path(config, options)))
     code = hashlib.sha256()
     for path in sorted(code_root.rglob("*.py")):
         if "dashboard" not in path.parts and path.name != "status.py":
@@ -144,7 +154,7 @@ def apply_manifest_status(config, stages):
     result = []
     invalid = set()
     for stage in stages:
-        if stage.key == "download":
+        if stage.key in {"download", "forecast_refresh"}:
             result.append(stage)
             continue
         inherited = any(dep in invalid for dep in DEPENDENCIES[stage.key])

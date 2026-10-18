@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Forecast | {{ city_status.display_name }}{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+  <a href="{{ url_for('city_detail', city=city) }}">← {{ city_status.display_name }}</a>
+  <h1>Forecast and validation</h1>
+  <p>Compare estimated counts and cell priorities with observed events in exactly the same window.</p>
+  </div>
+</section>
+<section class="adapter-panel" id="forecast-controls" data-city="{{ city }}">
+  <div class="artifact-actions">
+    {% for key, label in [('forecast','Generate forecast'), ('forecast_refresh','Check new data')] %}
+    <button class="button" data-forecast-job="{{ key }}" {% if not city_status.workflow_availability[key].available %}disabled{% endif %}>{{ label }}</button>
+    {% endfor %}
+  </div>
+  <p id="forecast-job-status" role="status"></p>
+  <h2>Automatic refresh</h2>
+  <p id="forecast-monitor-status">{{ 'Running' if monitor.running else 'Stopped' }}. Runs while this dashboard server is open.</p>
+  <label>Check every <input id="forecast-poll-seconds" type="number" min="30" step="1" value="{{ monitor.interval or 300 }}"> seconds</label>
+  <button class="button" id="forecast-monitor-start" {% if not city_status.workflow_availability.forecast_refresh.available %}disabled{% endif %}>Start automatic refresh</button>
+  <button class="button" id="forecast-monitor-stop">Stop automatic refresh</button>
+  <p>Stopping prevents future checks; an active job can be cancelled from the city workflow page.</p>
+  {% if view.refresh %}<p>Last source check: {{ view.refresh.checked_at }} · {{ view.refresh.status }} {{ view.refresh.error|default('') }}</p>{% endif %}
+  <h2>Validate a saved forecast</h2>
+  <label>Forecast version
+    <select id="forecast-validation-run">
+      <option value="">Latest published forecast</option>
+      {% for run in view.runs %}<option value="{{ run.run_id }}">{{ run.start }} → {{ run.end }} · {{ run.run_id }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Observed data confirmed complete through (inclusive)
+    <input id="forecast-observed-through" type="date">
+  </label>
+  <p>Confirm this date from the source's coverage. Leave it empty to keep prospective accuracy pending. Backtests still replay historical windows; inferred historical completeness is identified in the report.</p>
+  <button class="button button-primary" data-forecast-job="forecast_validation" {% if not city_status.workflow_availability.forecast_validation.available %}disabled{% endif %}>Run validation and backtests</button>
+</section>
+{% if view.report %}
+<section class="adapter-panel">
+  <h2>Latest forecast</h2>
+  {% if not view.current %}<p class="message">Stale: inputs or code have changed. Generate a new forecast before treating it as current.</p>{% endif %}
+  <p>{{ view.report.forecast_start }} to {{ view.report.forecast_end_exclusive }} (end excluded). Last observed event: {{ view.report.observed_end }}.</p>
+  <p>Count estimates, not calibrated probabilities. Darker cells have higher estimates; gray indicates zero. This is the saved grid without a basemap.</p>
+  <object data="{{ url_for('forecast_map', city=city) }}" type="image/svg+xml" style="width:100%;max-height:600px" aria-label="Forecast count map"></object>
+  <p>Hover over a cell to inspect its estimate and priority.</p>
+  <p>Spearman correlation with the heuristic: {{ '%.4f'|format(view.report.spearman_vs_heuristic) if view.report.spearman_vs_heuristic is defined and view.report.spearman_vs_heuristic is not none else 'Not recorded' }}. Similar rankings do not establish which method predicts better.</p>
+  {% if view.report.small_cell_diagnostics %}
+  <p>Cells below 1% city coverage: <strong>{{ view.report.small_cell_diagnostics.cells }}</strong>. Minimum area: {{ '%.3f'|format(view.report.small_cell_diagnostics.minimum_area_sq_km*1000000) }} m². These cells are retained; validation also reports results without them.</p>
+  {% else %}<p>Generate a new forecast to record small-cell diagnostics.</p>{% endif %}
+</section>
+{% else %}<p class="message">Generate a forecast to display the map and its training metadata.</p>{% endif %}
+<section class="adapter-panel">
+  <h2>Observed accuracy and benchmark comparison</h2>
+  {% if view.validation %}
+    {% if not view.validation_current %}<p class="message">Validation inputs have changed. Rerun validation to refresh these results.</p>{% endif %}
+    <p>Published forecast: <strong>{{ view.validation.prospective.status }}</strong> · {{ view.validation.prospective.run_id }}.</p>
+    {% if view.validation.prospective.reason %}<p>{{ view.validation.prospective.reason }}</p>{% endif %}
+    <p>{{ view.validation.coverage_basis }}</p>
+    {% if view.validation.backtest_summary %}
+    <h3>Backtest means: Top-10% priorities</h3>
+    <p>{{ view.validation.aggregation }} Capture differences are percentage points against the heuristic on the same windows.</p>
+    <div class="table-wrap"><table class="forecast-table"><thead><tr><th>Scope</th><th>Method</th><th>Windows</th><th>MAE</th><th>Poisson deviance</th><th>Mean capture</th><th>Difference vs heuristic</th></tr></thead><tbody>
+    {% for row in view.validation.backtest_summary if row.top_fraction == 0.1 %}<tr>
+      <td>{{ 'All cells' if row.scope == 'all_cells' else 'City coverage ≥ 1%' }}</td><td>{{ row.method|replace('_',' ')|title }}</td><td>{{ row.windows }} ({{ row.capture_windows }} with events)</td>
+      <td>{{ '%.4f'|format(row.mean_mae) if row.mean_mae is not none else '—' }}</td>
+      <td>{{ '%.4f'|format(row.mean_poisson_deviance) if row.mean_poisson_deviance is not none else '—' }}</td>
+      <td>{{ '%.1f%%'|format(row.mean_capture_rate*100) if row.mean_capture_rate is not none else '—' }}</td>
+      <td>{{ '%+.2f pp'|format(row.capture_difference_vs_heuristic*100) if row.capture_difference_vs_heuristic is not none else '—' }}</td>
+    </tr>{% endfor %}</tbody></table></div>
+    {% endif %}
+    <p>MAE and Poisson deviance measure count estimates. Top-10% capture compares all rankings. “coverage_at_least_1pct” reranks the subset excluding tiny city intersections. Lower count errors and higher capture are better; a correlation alone is not evidence of improvement.</p>
+    {% if view.validation.prospective.events_outside_grid|default(0) %}<p>Observed events outside the saved grid: {{ view.validation.prospective.events_outside_grid }} (excluded from grid metrics).</p>{% endif %}
+    <div class="table-wrap"><table class="forecast-table">
+      <thead><tr><th>Evaluation</th><th>Window start</th><th>Cells</th><th>Method</th><th>MAE</th><th>Poisson deviance</th><th>Top-10% capture</th><th>Lift</th></tr></thead>
+      <tbody>{% for row in view.metrics %}<tr>
+        <td>{{ row.evaluation }}</td><td>{{ row.start }}</td><td>{{ 'All cells' if row.scope == 'all_cells' else 'City coverage ≥ 1%' }} ({{ row.cells }})</td><td>{{ row.method|replace('_',' ')|title }}</td>
+        <td>{{ '%.4f'|format(row.mae) if row.mae is not none else '—' }}</td>
+        <td>{{ '%.4f'|format(row.poisson_deviance) if row.poisson_deviance is not none else '—' }}</td>
+        <td>{{ '%.1f%%'|format(row.capture_rate*100) if row.capture_rate is not none else 'No observed events' }}</td>
+        <td>{{ '%.2f'|format(row.lift_over_random) if row.lift_over_random is not none else '—' }}</td>
+      </tr>{% endfor %}</tbody>
+    </table></div>
+    {% if not view.metrics %}<p>No evaluable historical windows. Add observations or review the training horizon.</p>{% endif %}
+  {% else %}<p>No validation has run. A generated forecast alone does not demonstrate predictive accuracy.</p>{% endif %}
+</section>
+<script src="{{ url_for('static', filename='forecast.js') }}" defer></script>
+{% endblock %}

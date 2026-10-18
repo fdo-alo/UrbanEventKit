@@ -48,6 +48,9 @@ class WorkflowAndStatusTests(unittest.TestCase):
                 "supervised",
                 "monthly",
                 "monthly_evaluation",
+                "forecast",
+                "forecast_validation",
+                "forecast_refresh",
             ],
         )
         stages = {stage["key"]: stage for stage in status["stages"]}

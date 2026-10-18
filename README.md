@@ -138,6 +138,108 @@ CLI:
 python main.py --city mexico_city --steps baseline --cutoff-start 2022-12-31 --cutoff-end auto --cutoff-frequency monthly --horizons 1 3
 ```
 
+## Future forecasts and automatic refresh
+
+Generate a prospective count forecast and cell priority ranking:
+
+```bash
+python main.py --city mexico_city --steps forecast
+```
+
+The dashboard also exposes **Generate future forecast**. Each cell receives an
+`estimated_event_count`, `priority_rank` (1 is highest), and `priority_fraction`
+(rank divided by number of cells; select `<= 0.10` for the top 10%). Forecast
+windows use `[forecast_start, forecast_end_exclusive)`. They start the day after
+the latest observed event, including when that day is mid-month. A dataset
+ending in 2024 produces a forecast after its 2024 cutoff, not for today's date.
+The latest event is not evidence of source completeness.
+
+Optional city YAML settings under `pipeline`:
+
+```yaml
+forecast_horizon_months: 1
+forecast_history_months: 12  # warm-up before the first monthly training cutoff
+forecast_max_train_cutoffs: 24  # most recent mature monthly training windows
+```
+
+The count model uses existing historical event features, calendar seasonality,
+and optional assets, treated as a static inventory. It retrains on each changed
+input, using only labels whose entire horizon ends by the observed cutoff.
+Inference does not require future labels, weather or auxiliary data. These
+forecasts are estimated counts, not calibrated probabilities or measured future
+accuracy. Historical holdout evaluation remains a separate workflow.
+
+Default outputs are `data_processed/<city>/forecast.gpkg` (layer `forecast`),
+`outputs/reports/<city>/forecast.csv` and `forecast.json`. The JSON records
+coverage, training cutoffs, target dates and features. Every generation also
+preserves its CSV, GeoPackage and JSON under `forecast_history/<run_id>/` beside
+the report. Override paths using `forecast_gpkg`, `forecast_csv`, `forecast_report`.
+Cities with explicit `enabled_workflows` must include `forecast`.
+
+Check for arrivals once, or keep checking automatically while the process runs:
+
+```bash
+python main.py --city mexico_city --refresh-forecast
+python main.py --city mexico_city --watch-forecast --poll-seconds 300
+```
+
+Refresh downloads configured remote snapshots and checks local source files.
+Identical remote contents preserve file identity; current outputs are reused.
+Changed inputs invalidate preparation and the forecast, which are rebuilt and
+versioned. The watcher retries failed cycles, records the last outcome in
+`outputs/reports/<city>/forecast_refresh.json`, and stops with Ctrl+C. An OS lock
+prevents overlapping refresh cycles for the same city. The process must stay
+running to detect arrivals; this command does not install a background service.
+For local-only datasets, arrivals must first be written to the configured files;
+remote sources must expose updated snapshots at their configured `source_url`.
+
+## Forecast validation and dashboard
+
+Open a city and select **Forecast map and validation**. This dedicated page
+shows the saved forecast as an offline map, its information cutoff, rank
+correlation with the heuristic, and diagnostics for cells with less than 1%
+city coverage. It also provides source refresh and automatic refresh controls.
+Automatic refresh runs only while the dashboard server remains open. Stopping
+the monitor prevents subsequent checks; an active refresh can be cancelled
+through the ordinary city jobs interface.
+
+Run **Validate a saved forecast** from that page or the workflow registry:
+
+```bash
+python main.py --city mexico_city --steps forecast_validation
+```
+
+Prospective scoring reads the saved GeoPackage without rebuilding its cells.
+Select an archived version to validate an earlier forecast after new events
+arrive. Provide the inclusive date through which the event source is confirmed
+complete; this is a source coverage assertion, not the date of its latest event.
+Without confirmed complete coverage of the entire `[start, end)` target window,
+the prospective result remains **pending**, with no fabricated zero-event score.
+
+Validation also replays the production forecaster at the latest three mature
+historical monthly cutoffs, retaining only events known at each cutoff and
+training only on mature labels. Source completeness inferred from observed
+history is explicitly identified as unverified. Under `pipeline`, configure
+`forecast_backtest_count` (default 3), `forecast_backtest_cutoffs` (optional list),
+`forecast_validation_run_id` (optional saved version), and
+`forecast_observed_through` (optional reviewed complete date).
+
+Reports: `outputs/reports/<city>/forecast_validation.json` and
+`forecast_validation.csv`. They contain per-cutoff MAE, Poisson deviance
+(predictions floored at 1e-12 for this metric), Top-K capture, and benchmark
+rankings for the heuristic, historical frequency and recent frequency. Count
+errors are reported only for the forecast; the heuristic has no count units.
+Summary captures give equal weight to cutoffs with observed events. Capture
+and lift are undefined for windows without events, rather than zero.
+
+Tiny boundary intersections remain in the published grid. A second evaluation
+scope reranks cells with at least 1% city coverage to quantify sensitivity;
+it is not a replacement grid or a demonstration that excluding cells improves
+the model. Events outside the frozen grid are counted separately. Existing
+calendar-boundary tests cover full cutoff days and leap-year target windows.
+Explicit `enabled_workflows` lists should include `forecast_validation` and
+`forecast_refresh` to expose these controls.
+
 ## Optional Experiments
 
 Weather/trash/monthly ML are not required for the core product flow. They live
