@@ -6,7 +6,19 @@ from typing import Any
 import yaml
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+def discover_project_root() -> Path:
+    """Prefer the active project, retaining source-checkout compatibility."""
+    import os
+    if os.environ.get("URBANRISKKIT_PROJECT_ROOT"):
+        return Path(os.environ["URBANRISKKIT_PROJECT_ROOT"]).resolve()
+    current = Path.cwd()
+    if (current / "config" / "cities").is_dir():
+        return current
+    checkout = Path(__file__).resolve().parents[2]
+    return checkout if (checkout / "config").is_dir() else current
+
+
+PROJECT_ROOT = discover_project_root()
 DEFAULT_CONFIG_ROOT = PROJECT_ROOT / "config" / "cities"
 
 PIPELINE_ROLE_KEYS = {
@@ -152,15 +164,45 @@ def get_dataset_names(
     return dataset_names
 
 
+ARTIFACT_DEFAULTS = {
+    "intermediate_gpkg": "data_intermediate/{city}/intermediate.gpkg",
+    "processed_gpkg": "data_processed/{city}/risk_grid.gpkg",
+    "temporal_baseline_gpkg": "data_processed/{city}/temporal_baseline.gpkg",
+    "temporal_baseline_csv": "outputs/reports/{city}/temporal_baseline_evaluation.csv",
+    "supervised_gpkg": "data_processed/{city}/supervised_grid_table.gpkg",
+    "supervised_csv": "outputs/reports/{city}/supervised_grid_table.csv",
+    "monthly_supervised_gpkg": "data_processed/{city}/monthly_supervised_grid_table.gpkg",
+    "monthly_supervised_csv": "outputs/reports/{city}/monthly_supervised_grid_table.csv",
+    "ablation_output_dir": "outputs/reports/{city}",
+    "ablation_gpkg_dir": "data_processed/{city}",
+}
+for _kind in ("classification", "regression"):
+    ARTIFACT_DEFAULTS[f"monthly_temporal_holdout_{_kind}_gpkg"] = (
+        "data_processed/{city}/monthly_temporal_holdout_" + _kind + ".gpkg"
+    )
+    ARTIFACT_DEFAULTS[f"monthly_temporal_holdout_{_kind}_metrics_csv"] = (
+        "outputs/reports/{city}/monthly_temporal_holdout_" + _kind + "_metrics.csv"
+    )
+
+
+def effective_artifact_paths(config):
+    return {key: str(get_pipeline_path(config, key)) for key in ARTIFACT_DEFAULTS}
+
+
 def get_pipeline_path(
     config: dict[str, Any],
     key: str,
-    default: str | Path,
+    default: str | Path | None = None,
 ) -> Path:
     """
     Resolve a path from pipeline config with a fallback.
     """
-    value = get_pipeline_config(config).get(key, default)
+    fallback = ARTIFACT_DEFAULTS.get(key)
+    if fallback is not None:
+        fallback = fallback.format(city=config.get("city", "city"))
+    value = get_pipeline_config(config).get(key, fallback if fallback is not None else default)
+    if value is None:
+        raise ValueError(f"No artifact path configured for {key}.")
     path = Path(value)
     if path.is_absolute():
         return path
@@ -176,3 +218,8 @@ def get_pipeline_layer(
     Resolve a GeoPackage layer name from pipeline config with a fallback.
     """
     return str(get_pipeline_config(config).get(key, default))
+
+
+def metrics_by_cutoff_path(summary_path: str | Path) -> Path:
+    path = Path(summary_path)
+    return path.with_name(path.stem + "_by_cutoff.csv")

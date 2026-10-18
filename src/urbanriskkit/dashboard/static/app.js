@@ -111,6 +111,9 @@ workflowForm?.addEventListener("submit", async (event) => {
         city: workspace.dataset.city,
         steps,
         overwrite: document.querySelector("#overwrite-input").checked,
+        monthly_options: Object.fromEntries([...document.querySelectorAll("[data-monthly-option]")]
+          .filter((input) => input.value).map((input) => [input.dataset.monthlyOption,
+            input.type === "number" ? Number(input.value) : input.value])),
         ...(baselineOptions ? { baseline_options: baselineOptions } : {}),
       }),
     });
@@ -128,6 +131,11 @@ async function pollJob(jobId) {
   const response = await fetch(`/api/jobs/${jobId}`);
   const job = await response.json();
   renderJob(job);
+  const cancel = document.querySelector("#cancel-job");
+  if (cancel) {
+    cancel.hidden = !["queued", "running"].includes(job.status);
+    cancel.onclick = () => fetch(`/api/jobs/${job.id}/cancel`, { method: "POST" });
+  }
   if (job.status === "queued" || job.status === "running") {
     window.setTimeout(() => pollJob(jobId), 1200);
   } else {
@@ -169,6 +177,7 @@ async function refreshStatus() {
       const badgeState = {
         ready: ["available-label", "Available"],
         partial: ["partial-label", "Partial"],
+        stale: ["partial-label", "Stale"],
         missing: ["missing-label", "Missing"],
       }[stage.state];
       if (badgeState) {
@@ -188,7 +197,7 @@ function renderArtifacts(artifacts) {
   table.innerHTML = artifacts.map((artifact) => `
     <tr>
       <td><strong>${escapeHtml(artifact.label)}</strong><code title="${escapeHtml(artifact.path)}">${escapeHtml(artifact.path)}</code></td>
-      <td><span class="file-state ${artifact.exists ? "available" : "missing"}">${artifact.exists ? "Available" : "Missing"}</span></td>
+      <td><span class="file-state ${artifact.exists ? "available" : "missing"}">${titleCase(artifact.state || (artifact.exists ? "Available" : "Missing"))}</span></td>
       <td>${escapeHtml(artifact.size || "—")}</td>
       <td class="artifact-actions">
         <button class="button button-small" type="button" data-copy-path="${escapeHtml(artifact.path)}">Copy path</button>

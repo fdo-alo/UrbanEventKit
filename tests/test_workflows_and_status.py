@@ -56,7 +56,7 @@ class WorkflowAndStatusTests(unittest.TestCase):
             .issubset(stages)
         )
         for stage in stages.values():
-            self.assertIn(stage["state"], {"missing", "partial", "ready"})
+            self.assertIn(stage["state"], {"missing", "partial", "ready", "stale"})
             self.assertIsInstance(stage["paths"], tuple)
         supervised = status["workflow_availability"]["supervised"]
         self.assertTrue(supervised["available"])
@@ -73,12 +73,9 @@ class WorkflowAndStatusTests(unittest.TestCase):
         status = inspect_city_config(get_city_config_path("san_francisco"))
 
         monthly_evaluation = status["workflow_availability"]["monthly_evaluation"]
-        self.assertFalse(monthly_evaluation["available"])
+        self.assertTrue(monthly_evaluation["available"])
         self.assertTrue(monthly_evaluation["enabled_by_config"])
-        self.assertEqual(
-            monthly_evaluation["requirements"],
-            ["Configure all monthly temporal holdout output paths."],
-        )
+        self.assertEqual(monthly_evaluation["requirements"], [])
 
     def test_event_only_config_validates_without_assets(self) -> None:
         from urbanriskkit.pipeline_config import load_city_config

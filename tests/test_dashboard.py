@@ -298,7 +298,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn(b'value="1, 3"', detail.data)
         self.assertIn(b"Unavailable because this workflow is not enabled", detail.data)
         self.assertIn(b"To continue:", detail.data)
-        self.assertIn(b"Configure at least one optional weather", detail.data)
+        self.assertIn(b"Configure at least one optional asset, weather", detail.data)
         self.assertIn(
             b"Runs in event-only mode because no point asset dataset is configured.",
             detail.data,
@@ -319,7 +319,7 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         error = response.get_json()["error"]
         self.assertIn("unavailable", error)
-        self.assertIn("optional weather or auxiliary-event source", error)
+        self.assertIn("optional asset, weather or auxiliary-event source", error)
 
     def test_baseline_options_are_validated(self) -> None:
         options = _parse_baseline_options(

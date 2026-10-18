@@ -3,6 +3,9 @@ import pandas as pd
 import geopandas as gpd
 
 from urbanriskkit.modeling import (
+    temporal_target_end,
+    monthly_evaluation_metrics,
+    order_monthly_metric_columns,
     evaluate_classifier_predictions,
     evaluate_regression_predictions,
     get_available_feature_columns,
@@ -79,6 +82,43 @@ EXPERIMENTAL_ML_FEATURE_COLUMNS = (
     + TRASH_WEATHER_INTERACTION_COLUMNS
 )
 
+def split_monthly_holdout(table, train_end_date, test_year):
+    """Purge training labels unavailable at the information boundary."""
+    table = table.copy()
+    table["cutoff_date"] = pd.to_datetime(table["cutoff_date"], errors="raise")
+    if "future_window_months" in table:
+        horizons = pd.to_numeric(table["future_window_months"], errors="raise")
+        if horizons.isna().any() or (horizons <= 0).any() or (horizons % 1 != 0).any():
+            raise ValueError("future_window_months must contain positive integers.")
+        ends = pd.Series([temporal_target_end(c, h) for c, h in
+                          zip(table.cutoff_date, horizons)], index=table.index)
+        if "future_window_end" in table and not pd.to_datetime(table.future_window_end).equals(ends):
+            raise ValueError("future_window_end disagrees with calendar-month horizon.")
+        table["future_window_end"] = ends
+    elif "future_window_end" in table:
+        table["future_window_end"] = pd.to_datetime(table.future_window_end, errors="raise")
+    else:
+        raise ValueError("Missing future_window_end/future_window_months; rebuild supervised table.")
+    if table.cutoff_date.isna().any() or table.future_window_end.isna().any() or (table.future_window_end <= table.cutoff_date).any():
+        raise ValueError("Invalid cutoff or future window end.")
+    boundary = pd.Timestamp(train_end_date)
+    if boundary >= pd.Timestamp(int(test_year), 1, 1):
+        raise ValueError("Training information boundary must precede the test year.")
+    from urbanriskkit.date_boundaries import cutoff_end_exclusive
+    table["future_window_end_exclusive"] = table.future_window_end.map(cutoff_end_exclusive)
+    train = table.loc[table.future_window_end_exclusive <= cutoff_end_exclusive(boundary)].copy()
+    test = table.loc[table.cutoff_date.dt.year == int(test_year)].copy()
+    if train.empty or test.empty:
+        raise ValueError("Training data or test data is empty after purging unavailable labels.")
+    summary = {
+        "last_train_cutoff": str(train.cutoff_date.max().date()),
+        "last_train_target_end": str(train.future_window_end.max().date()),
+        "first_test_cutoff": str(test.cutoff_date.min().date()),
+    }
+    print(f"Temporal split: {summary}")
+    return train, test, summary
+
+
 def run_monthly_temporal_holdout_classification(
     supervised_table: gpd.GeoDataFrame,
     train_end_date: str = "2021-12-31",
@@ -100,13 +140,9 @@ def run_monthly_temporal_holdout_classification(
 
     train_end_date = pd.Timestamp(train_end_date)
 
-    train_data = supervised_table.loc[
-        supervised_table["cutoff_date"] <= train_end_date
-    ].copy()
-
-    test_data = supervised_table.loc[
-        supervised_table["cutoff_date"].dt.year == test_year
-    ].copy()
+    train_data, test_data, split_summary = split_monthly_holdout(
+        supervised_table, train_end_date, test_year,
+    )
 
     if train_data.empty:
         raise ValueError("Training data is empty.")
@@ -197,9 +233,20 @@ def run_monthly_temporal_holdout_classification(
 
         metrics_rows.append(model_metrics)
 
-    metrics_table = pd.DataFrame(metrics_rows)
+    metrics_table = pd.DataFrame([
+        monthly_evaluation_metrics(result_grid,
+            "risk_score_baseline" if row["model"] == "heuristic_baseline" else f"{row['model']}_monthly_score",
+            row, future_count_column) for row in metrics_rows
+    ])
+    for key, value in split_summary.items():
+        metrics_table[key] = value
+    metrics_table["forecast_horizons_months"] = ",".join(str(v) for v in sorted(test_data.get("future_window_months", pd.Series(dtype=int)).unique()))
+    metrics_table["test_target_end"] = str(test_data.future_window_end.max().date())
 
-    print("\nMonthly temporal holdout classification metrics")
+    metrics_table["classification_metric_scope"] = "pooled_cell_cutoff_observations"
+    metrics_table["prediction_kind"] = np.where(metrics_table.model.eq("heuristic_baseline"), "priority_index", "class_probability_uncalibrated")
+    metrics_table = order_monthly_metric_columns(metrics_table)
+    print("\nMonthly temporal holdout classification metrics (primary: monthly equal-weight mean)")
     with pd.option_context(
         "display.max_columns",
         None,
@@ -236,13 +283,9 @@ def run_monthly_temporal_holdout_count_regression(
 
     train_end_date = pd.Timestamp(train_end_date)
 
-    train_data = supervised_table.loc[
-        supervised_table["cutoff_date"] <= train_end_date
-    ].copy()
-
-    test_data = supervised_table.loc[
-        supervised_table["cutoff_date"].dt.year == test_year
-    ].copy()
+    train_data, test_data, split_summary = split_monthly_holdout(
+        supervised_table, train_end_date, test_year,
+    )
 
     if train_data.empty:
         raise ValueError("Training data is empty.")
@@ -332,9 +375,20 @@ def run_monthly_temporal_holdout_count_regression(
 
         metrics_rows.append(model_metrics)
 
-    metrics_table = pd.DataFrame(metrics_rows)
+    metrics_table = pd.DataFrame([
+        monthly_evaluation_metrics(result_grid,
+            "risk_score_baseline" if row["model"] == "heuristic_baseline" else f"{row['model']}_monthly_score",
+            row, target_count_column) for row in metrics_rows
+    ])
+    for key, value in split_summary.items():
+        metrics_table[key] = value
+    metrics_table["forecast_horizons_months"] = ",".join(str(v) for v in sorted(test_data.get("future_window_months", pd.Series(dtype=int)).unique()))
+    metrics_table["test_target_end"] = str(test_data.future_window_end.max().date())
 
-    print("\nMonthly temporal holdout count regression metrics")
+    metrics_table["prediction_kind"] = np.where(metrics_table.model.eq("heuristic_baseline"), "priority_index", "estimated_event_count")
+    metrics_table["count_error_comparable"] = ~metrics_table.model.eq("heuristic_baseline")
+    metrics_table = order_monthly_metric_columns(metrics_table)
+    print("\nMonthly temporal holdout count regression metrics (primary: monthly equal-weight mean)")
     with pd.option_context(
         "display.max_columns",
         None,

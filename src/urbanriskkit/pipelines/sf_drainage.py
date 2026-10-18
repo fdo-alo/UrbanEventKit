@@ -6,7 +6,7 @@ import geopandas as gpd
 import pandas as pd
 
 from urbanriskkit.cleaning import build_geometry, normalize_dataset
-from urbanriskkit.export import save_gpkg
+from urbanriskkit.export import save_gpkg, save_csv
 from urbanriskkit.features import build_grid_features
 from urbanriskkit.geo_cleaning import prepare_geodataframe
 from urbanriskkit.grid import build_risk_grid
@@ -132,28 +132,8 @@ def run_process_intermediate(config_path: str | Path) -> None:
     for dataset_name, dataset_config in config["datasets"].items():
         print(f"\nProcessing dataset: {dataset_name}")
 
-        gdf = load_dataset(dataset_config)
-        gdf = normalize_dataset(gdf, dataset_config)
-
-        validate_required_columns(gdf, dataset_config["schema"])
-
-        before_count = len(gdf)
-
-        gdf = prepare_geodataframe(
-            gdf,
-            source_crs=dataset_config["geometry"].get(
-                "crs",
-                config["default_crs"],
-            ),
-            analysis_crs=analysis_crs,
-            bounds=bounds,
-            bounds_crs=(bounds or {}).get("crs", config["default_crs"]),
-        )
-
-        validate_dataset(gdf, dataset_config["schema"])
-
-        after_count = len(gdf)
-        removed_count = before_count - after_count
+        from urbanriskkit.preparation import prepare_dataset
+        gdf = prepare_dataset(config, dataset_name, dataset_config)
 
         save_gpkg(
             gdf,
@@ -161,11 +141,7 @@ def run_process_intermediate(config_path: str | Path) -> None:
             layer=dataset_name,
         )
 
-        print(f"Rows before spatial cleaning: {before_count:,}")
-        print(f"Rows after spatial cleaning: {after_count:,}")
-        print(f"Removed invalid/out-of-bounds geometries: {removed_count:,}")
-        print(f"Saved layer: {dataset_name}")
-        print(f"CRS: {gdf.crs}")
+        print(f"Final rows: {len(gdf):,}; preparation report saved for {dataset_name}")
 
 
 def run_build_grid(config_path: str | Path) -> None:
@@ -315,6 +291,10 @@ def run_temporal_baseline_evaluation(
         raise RuntimeError("The required events role did not load any datasets.")
     boundary = load_city_boundary(config)
 
+    from urbanriskkit.temporal import warn_temporal_coverage
+    coverage = warn_temporal_coverage(events[event_date_column])
+    from urbanriskkit.manifests import atomic_json
+    atomic_json(temporal_csv_output_path.with_suffix(".coverage.json"), coverage)
     event_dates = pd.to_datetime(events[event_date_column], errors="coerce").dropna()
     if event_dates.empty:
         raise ValueError("No valid event dates are available for temporal backtests.")
@@ -410,6 +390,8 @@ def run_temporal_baseline_evaluation(
         evaluation["future_window_months"] = horizon
         evaluation["target_start_date"] = scenario.target_start_date
         evaluation["target_end_date"] = scenario.target_end_date
+        evaluation["target_end_exclusive"] = scenario.target_end_exclusive
+        evaluation["interval_convention"] = scenario.interval_convention
         evaluation["event_coverage_end"] = scenario.event_coverage_end
         evaluation_tables.append(evaluation)
 
@@ -419,6 +401,7 @@ def run_temporal_baseline_evaluation(
             evaluated_grid["horizon_months"] = horizon
             evaluated_grid["target_start_date"] = scenario.target_start_date
             evaluated_grid["target_end_date"] = scenario.target_end_date
+            evaluated_grid["target_end_exclusive"] = scenario.target_end_exclusive
             main_evaluation_table = evaluation
 
     if evaluated_grid is None or main_evaluation_table is None:
@@ -440,10 +423,7 @@ def run_temporal_baseline_evaluation(
     )
 
     temporal_csv_output_path.parent.mkdir(parents=True, exist_ok=True)
-    multiple_cutoff_evaluation.to_csv(
-        temporal_csv_output_path,
-        index=False,
-    )
+    save_csv(multiple_cutoff_evaluation, temporal_csv_output_path, index=False)
 
     print("\nMain temporal baseline evaluation")
     print(f"Main cutoff date: {primary_key[0].date()}")
@@ -584,7 +564,7 @@ def run_build_supervised_table(config_path: str | Path) -> None:
     )
 
     supervised_csv_output_path.parent.mkdir(parents=True, exist_ok=True)
-    ml_table.to_csv(supervised_csv_output_path, index=False)
+    save_csv(ml_table, supervised_csv_output_path, index=False)
 
     print("\nSupervised table QA")
     print(f"Rows: {len(ml_table):,}")
@@ -702,15 +682,9 @@ def run_temporal_ml_evaluation(config_path: str | Path) -> None:
         ),
     )
 
-    classification_metrics.to_csv(
-        classification_metrics_output_path,
-        index=False,
-    )
+    save_csv(classification_metrics, classification_metrics_output_path, index=False)
 
-    regression_metrics.to_csv(
-        regression_metrics_output_path,
-        index=False,
-    )
+    save_csv(regression_metrics, regression_metrics_output_path, index=False)
 
     print(f"\nSaved temporal ML classification grid: {classification_output_path}")
     print(f"Saved temporal ML regression grid: {regression_output_path}")
@@ -729,7 +703,6 @@ def run_core_pipeline(config_path: str | Path, overwrite: bool = False) -> None:
     config = load_city_config(config_path)
     validate_city_config(config)
 
-    run_download(config_path, overwrite=overwrite)
-    run_process_intermediate(config_path)
-    run_build_grid(config_path)
-    run_temporal_baseline_evaluation(config_path)
+    from urbanriskkit.workflows import run_workflow_step
+    for step in ("download", "intermediate", "grid", "baseline"):
+        run_workflow_step(step, config_path, overwrite=overwrite)

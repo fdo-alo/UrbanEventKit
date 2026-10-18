@@ -35,7 +35,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--overwrite",
         action="store_true",
-        help="Redownload raw datasets even when local files exist.",
+        help="Force rebuilding selected workflows and redownload raw datasets.",
     )
     parser.add_argument(
         "--experiments",
@@ -168,12 +168,5 @@ if __name__ == "__main__":
     run_core_pipeline(config_path, overwrite=args.overwrite)
 
     if args.experiments:
-        from urbanriskkit.experimental.ablation import (
-            run_monthly_ablation_evaluation,
-        )
-        from urbanriskkit.experimental.pipeline_runs import (
-            run_build_monthly_weather_supervised_table,
-        )
-
-        run_build_monthly_weather_supervised_table(config_path)
-        run_monthly_ablation_evaluation(config_path)
+        for step_key in plan_workflow(config_path, ["ablation"]):
+            run_workflow_step(step_key, config_path, overwrite=args.overwrite)

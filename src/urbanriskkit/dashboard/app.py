@@ -54,7 +54,7 @@ def create_app(
         TEMPLATES_AUTO_RELOAD=True,
         SEND_FILE_MAX_AGE_DEFAULT=0,
     )
-    job_manager = JobManager(max_workers=1)
+    job_manager = JobManager(max_workers=2, state_dir=project_root / "outputs" / "jobs")
 
     @app.get("/")
     def index():
@@ -400,6 +400,10 @@ def create_app(
                 step_options["baseline"] = _parse_baseline_options(
                     payload["baseline_options"]
                 )
+            if "monthly_options" in payload:
+                monthly_options = _parse_monthly_options(payload["monthly_options"])
+                for step in ("monthly", "monthly_evaluation", "ablation"):
+                    step_options[step] = monthly_options
             job = job_manager.create_job(
                 city=city,
                 config_path=config_path,
@@ -417,6 +421,11 @@ def create_app(
         if job is None:
             return jsonify({"error": "Job not found."}), 404
         return jsonify(job)
+
+    @app.post("/api/jobs/<job_id>/cancel")
+    def cancel_job(job_id):
+        job = job_manager.cancel_job(job_id)
+        return (jsonify(job), 202) if job else (jsonify({"error":"Job not found."}), 404)
 
     return app
 
@@ -576,3 +585,22 @@ def _parse_baseline_options(raw_options: Any) -> dict[str, Any]:
         "primary_cutoff": "latest",
         "primary_horizon_months": min(horizons),
     }
+
+
+def _parse_monthly_options(raw):
+    from urbanriskkit.temporal import MONTHLY_KEYS
+    import pandas as pd
+    if not isinstance(raw, dict) or set(raw) - set(MONTHLY_KEYS):
+        raise ValueError("monthly_options must contain recognized monthly parameters.")
+    parsed = {}
+    for key, value in raw.items():
+        if value in (None, ""):
+            continue
+        if key in {"monthly_future_window_months", "monthly_test_year"}:
+            number = int(value)
+            if number <= 0 or float(value) != number:
+                raise ValueError(f"{key} must be a positive integer.")
+            parsed[key] = number
+        else:
+            parsed[key] = str(pd.Timestamp(value).date())
+    return parsed

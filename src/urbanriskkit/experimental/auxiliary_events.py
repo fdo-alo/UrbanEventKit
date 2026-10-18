@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 
 from urbanriskkit.grid import count_points_in_grid
+from urbanriskkit.date_boundaries import cutoff_reference_time
 
 
 def add_auxiliary_event_features_for_cutoff(
@@ -19,7 +20,7 @@ def add_auxiliary_event_features_for_cutoff(
     are excluded to avoid temporal leakage.
     """
     grid = grid.copy()
-    cutoff_date = pd.Timestamp(cutoff_date)
+    cutoff_date = cutoff_reference_time(cutoff_date)
 
     if auxiliary_events.empty:
         grid[f"{prefix}_event_count"] = 0

@@ -4,6 +4,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
+from urbanriskkit.date_boundaries import cutoff_end_exclusive, cutoff_reference_time
 from urbanriskkit.features import build_grid_features
 from urbanriskkit.grid import build_risk_grid
 
@@ -53,6 +54,8 @@ def temporal_target_end(
     horizon_months: int,
 ) -> pd.Timestamp:
     """Resolve a forecast target end while preserving month-end semantics."""
+    if int(horizon_months) != float(horizon_months) or int(horizon_months) <= 0:
+        raise ValueError("horizon_months must be a positive integer.")
     cutoff = pd.Timestamp(cutoff_date)
     target_end = cutoff + pd.DateOffset(months=int(horizon_months))
     if cutoff.is_month_end:
@@ -70,17 +73,10 @@ def split_events_by_date(
     cutoff_date: str | pd.Timestamp,
     future_window_months: int | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    """
-    Split events into historical and future/evaluation sets.
+    """Split at full-day cutoffs using non-overlapping [start, end) windows.
 
-    Historical events:
-        event_date <= cutoff_date
-
-    Future events:
-        if future_window_months is provided:
-            cutoff_date < event_date <= cutoff_date + future_window_months
-        otherwise:
-            event_date > cutoff_date
+    Midnight cutoffs represent the complete date. Explicit intraday cutoffs
+    retain instant semantics. Target end dates follow the same convention.
     """
     if event_date_column not in events.columns:
         raise ValueError(f"Missing event date column: {event_date_column}")
@@ -97,20 +93,21 @@ def split_events_by_date(
         events[event_date_column].notna()
     ].copy()
 
+    start_exclusive = cutoff_end_exclusive(cutoff_date)
     historical_events = valid_events.loc[
-        valid_events[event_date_column] <= cutoff_date
+        valid_events[event_date_column] < start_exclusive
     ].copy()
 
     if future_window_months is None:
         future_events = valid_events.loc[
-            valid_events[event_date_column] > cutoff_date
+            valid_events[event_date_column] >= start_exclusive
         ].copy()
     else:
         future_end_date = temporal_target_end(cutoff_date, future_window_months)
 
         future_events = valid_events.loc[
-            (valid_events[event_date_column] > cutoff_date)
-            & (valid_events[event_date_column] <= future_end_date)
+            (valid_events[event_date_column] >= start_exclusive)
+            & (valid_events[event_date_column] < cutoff_end_exclusive(future_end_date))
         ].copy()
 
     return historical_events, future_events
@@ -188,6 +185,7 @@ def evaluate_top_k_capture(
     ranked_grid = grid.sort_values(
         score_column,
         ascending=False,
+        kind="stable",
     ).copy()
 
     for fraction in top_fractions:
@@ -259,7 +257,7 @@ def evaluate_baseline_temporal_split(
         grid=risk_grid,
         events=historical_events,
         event_date_column=event_date_column,
-        reference_date=pd.Timestamp(cutoff_date),
+        reference_date=cutoff_reference_time(cutoff_date),
     )
 
     risk_grid = add_future_event_count(
@@ -268,11 +266,10 @@ def evaluate_baseline_temporal_split(
         output_column="future_event_count",
     )
 
-    evaluation = evaluate_top_k_capture(
-        grid=risk_grid,
-        score_column="risk_score_baseline",
-        future_count_column="future_event_count",
-    )
+    evaluation = evaluate_prioritization_benchmarks(risk_grid)
+    evaluation["target_source_event_count"] = len(future_events)
+    evaluation["target_spatially_assigned_event_count"] = int(risk_grid["future_event_count"].sum())
+    evaluation["target_unassigned_event_count"] = len(future_events) - int(risk_grid["future_event_count"].sum())
 
     return risk_grid, evaluation
 
@@ -385,7 +382,9 @@ def build_valid_backtest_scenarios(
                 {
                     "cutoff_date": cutoff,
                     "horizon_months": horizon,
-                    "target_start_date": cutoff + pd.Timedelta(days=1),
+                    "target_start_date": cutoff_end_exclusive(cutoff),
+                    "target_end_exclusive": cutoff_end_exclusive(target_end),
+                    "interval_convention": "[target_start_date, target_end_exclusive)",
                     "target_end_date": target_end,
                     "event_coverage_start": coverage_start,
                     "event_coverage_end": coverage_end,
@@ -398,6 +397,8 @@ def build_valid_backtest_scenarios(
             "cutoff_date",
             "horizon_months",
             "target_start_date",
+            "target_end_exclusive",
+            "interval_convention",
             "target_end_date",
             "event_coverage_start",
             "event_coverage_end",
@@ -442,7 +443,7 @@ def build_supervised_grid_table_for_cutoff(
         grid=risk_grid,
         events=historical_events,
         event_date_column=event_date_column,
-        reference_date=cutoff_date,
+        reference_date=cutoff_reference_time(cutoff_date),
     )
 
     risk_grid = add_future_event_count(
@@ -456,6 +457,8 @@ def build_supervised_grid_table_for_cutoff(
     ).astype(int)
 
     risk_grid["cutoff_date"] = cutoff_date
+    risk_grid["future_window_end"] = temporal_target_end(cutoff_date, future_window_months)
+    risk_grid["future_window_end_exclusive"] = cutoff_end_exclusive(temporal_target_end(cutoff_date, future_window_months))
     risk_grid["future_window_months"] = future_window_months
     risk_grid["historical_event_count_total"] = len(historical_events)
     risk_grid["future_event_count_total"] = len(future_events)
@@ -614,7 +617,7 @@ def build_temporal_ml_dataset(
         grid=grid,
         events=historical_events,
         event_date_column=event_date_column,
-        reference_date=pd.Timestamp(cutoff_date),
+        reference_date=cutoff_reference_time(cutoff_date),
     )
 
     grid = add_future_event_count(
@@ -1354,3 +1357,94 @@ def build_month_end_cutoffs(
         )
     )
 
+
+
+def evaluate_prioritization_benchmarks(grid, top_fractions=None):
+    """Compare rankings on identical cells and targets, independently by cutoff."""
+    methods = {"heuristic_baseline":"risk_score_baseline", "historical_frequency":"event_count",
+               "recent_frequency_1y":"event_count_1y"}
+    groups = grid.groupby("cutoff_date", sort=True) if "cutoff_date" in grid else [(None, grid)]
+    tables = []
+    for cutoff, frame in groups:
+        for method, score in methods.items():
+            if score not in frame:
+                continue
+            metrics = evaluate_top_k_capture(frame, score_column=score, top_fractions=top_fractions)
+            metrics["method"] = method
+            metrics["score_column"] = score
+            if cutoff is not None:
+                metrics["cutoff_date"] = cutoff
+            for column in ("future_window_months", "future_window_end"):
+                if column in frame:
+                    metrics[column] = frame[column].iloc[0]
+            tables.append(metrics)
+    result = pd.concat(tables, ignore_index=True)
+    keys = (["cutoff_date"] if "cutoff_date" in result else []) + ["top_fraction"]
+    reference = result.loc[result.method.eq("historical_frequency"), keys+["capture_rate"]].rename(columns={"capture_rate":"historical_capture_rate"})
+    result = result.merge(reference, on=keys, how="left")
+    result["capture_delta_vs_historical"] = result.capture_rate - result.historical_capture_rate
+    return result
+
+
+def evaluate_top_k_by_cutoff(grid, score_column, future_count_column="future_event_count"):
+    """Select a separate Top-K cell budget at each reference date."""
+    if "cutoff_date" not in grid or grid.empty:
+        raise ValueError("Per-cutoff ranking requires a nonempty table with cutoff_date.")
+    table = grid.copy()
+    table["cutoff_date"] = pd.to_datetime(table.cutoff_date, errors="raise")
+    if table.cutoff_date.isna().any():
+        raise ValueError("Missing cutoff_date in per-cutoff ranking.")
+    rows = []
+    for cutoff, frame in table.groupby("cutoff_date", sort=True):
+        metrics = evaluate_top_k_capture(frame, score_column=score_column, future_count_column=future_count_column)
+        metrics["cutoff_date"] = cutoff
+        metrics["score_column"] = score_column
+        metrics["ranking_scope"] = "separate_top_k_per_cutoff"
+        for column in ("future_window_months", "future_window_end", "future_window_end_exclusive"):
+            if column in frame:
+                if frame[column].nunique(dropna=False) != 1:
+                    raise ValueError(f"Inconsistent {column} within cutoff {cutoff}.")
+                metrics[column] = frame[column].iloc[0]
+        rows.append(metrics)
+    return pd.concat(rows, ignore_index=True)
+
+
+def summarize_monthly_top_k(grid, score_column, pooled_metrics, future_count_column="future_event_count"):
+    detail = evaluate_top_k_by_cutoff(grid, score_column, future_count_column)
+    result = {"global_"+key:value for key,value in pooled_metrics.items() if key.startswith("top_")}
+    result.update(global_top_k_scope="global_cell_cutoff_pool", primary_top_k_scope="monthly_equal_weight_mean",
+                  evaluation_cutoff_count=int(detail.cutoff_date.nunique()),
+                  zero_target_cutoff_count=int(detail.loc[detail.total_future_events.eq(0), "cutoff_date"].nunique()))
+    for fraction, group in detail.groupby("top_fraction"):
+        label = int(round(fraction * 100))
+        total = group.total_future_events.sum()
+        result[f"monthly_mean_top_{label}_capture_rate"] = float(group.capture_rate.mean())
+        result[f"monthly_mean_top_{label}_lift"] = float(group.lift_over_random.mean())
+        weighted = float(group.captured_future_events.sum()/total) if total else 0.0
+        result[f"monthly_weighted_top_{label}_capture_rate"] = weighted
+        result[f"monthly_weighted_top_{label}_lift"] = weighted/fraction
+    return result
+
+
+
+def monthly_evaluation_metrics(grid, score_column, pooled_metrics, future_count_column="future_event_count"):
+    """Monthly output contract: every Top-K column names its aggregation."""
+    result = {key:value for key,value in pooled_metrics.items() if not key.startswith("top_")}
+    result.update(summarize_monthly_top_k(grid, score_column, pooled_metrics, future_count_column))
+    return result
+
+
+def order_monthly_metric_columns(table):
+    """Present identity and the primary equal-cutoff metrics before alternatives."""
+    first = [key for key in ("experiment", "model", "prediction_kind", "primary_top_k_scope") if key in table]
+    first += [key for key in table if key.startswith("monthly_mean_top_")]
+    return table[first + [key for key in table if key not in first]]
+
+def monthly_model_ranking_report(grid, model_metrics, future_count_column="future_event_count"):
+    reports = []
+    for model in model_metrics.model.unique():
+        score = "risk_score_baseline" if model == "heuristic_baseline" else f"{model}_monthly_score"
+        report = evaluate_top_k_by_cutoff(grid, score, future_count_column)
+        report["model"] = model
+        reports.append(report)
+    return pd.concat(reports, ignore_index=True)

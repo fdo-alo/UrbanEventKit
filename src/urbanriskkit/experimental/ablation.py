@@ -3,7 +3,7 @@ from pathlib import Path
 import geopandas as gpd
 import pandas as pd
 
-from urbanriskkit.export import save_gpkg
+from urbanriskkit.export import save_gpkg, save_csv
 from urbanriskkit.experimental.model_experiments import (
     BASE_ML_FEATURE_COLUMNS,
     TRASH_ML_FEATURE_COLUMNS,
@@ -37,7 +37,27 @@ ABLATION_FEATURE_SETS = {
     ),
 }
 
-def run_monthly_ablation_evaluation(config_path: str | Path) -> None:
+ASSET_FEATURE_COLUMNS = {"asset_count", "asset_density", "event_per_asset"}
+
+
+def available_ablation_feature_sets(table):
+    """Asset comparison changes only input columns, keeping rows/models/splits fixed."""
+    result = {}
+    seen = set()
+    for name, columns in ABLATION_FEATURE_SETS.items():
+        available = [c for c in columns if c in table]
+        signature = tuple(available)
+        if signature and signature not in seen:
+            result[name] = available
+            seen.add(signature)
+    if "asset_count" in table and table["asset_count"].notna().any():
+        events = [c for c in BASE_ML_FEATURE_COLUMNS if c in table and c not in ASSET_FEATURE_COLUMNS]
+        result["events_only"] = events
+        result["events_plus_assets"] = [c for c in BASE_ML_FEATURE_COLUMNS if c in table]
+    return result
+
+
+def run_monthly_ablation_evaluation(config_path: str | Path, options: dict | None = None) -> None:
     """
     Run monthly temporal holdout ablation experiments.
 
@@ -93,10 +113,22 @@ def run_monthly_ablation_evaluation(config_path: str | Path) -> None:
         ),
     )
 
+    from urbanriskkit.temporal import temporal_report_path
+    import json
+    report_path = temporal_report_path(config)
+    stored = json.loads(report_path.read_text(encoding="utf-8"))["effective_parameters"] if report_path.exists() else {}
+    effective = {**stored, **pipeline_config, **(options or {})}
+    train_end_date = effective.get("monthly_train_end")
+    test_year = effective.get("monthly_test_year")
+    if train_end_date is None or test_year is None:
+        raise ValueError("Rebuild monthly table to record temporal parameters before ablation.")
+
     classification_metric_tables = []
     regression_metric_tables = []
+    classification_cutoff_tables = []
+    regression_cutoff_tables = []
 
-    for experiment_name, feature_columns in ABLATION_FEATURE_SETS.items():
+    for experiment_name, feature_columns in available_ablation_feature_sets(monthly_supervised).items():
         print(f"\nRunning monthly ablation experiment: {experiment_name}")
         print(f"Requested feature count: {len(feature_columns)}")
 
@@ -120,7 +152,16 @@ def run_monthly_ablation_evaluation(config_path: str | Path) -> None:
 
         classification_metrics["experiment"] = experiment_name
         regression_metrics["experiment"] = experiment_name
+        classification_metrics["feature_columns"] = ",".join(feature_columns)
+        regression_metrics["feature_columns"] = ",".join(feature_columns)
 
+        from urbanriskkit.modeling import monthly_model_ranking_report
+        for grid, metrics, tables in ((classification_grid, classification_metrics, classification_cutoff_tables),
+                                      (regression_grid, regression_metrics, regression_cutoff_tables)):
+            detail = monthly_model_ranking_report(grid, metrics)
+            detail["experiment"] = experiment_name
+            detail["feature_columns"] = ",".join(feature_columns)
+            tables.append(detail)
         classification_metric_tables.append(classification_metrics)
         regression_metric_tables.append(regression_metrics)
 
@@ -146,18 +187,19 @@ def run_monthly_ablation_evaluation(config_path: str | Path) -> None:
         ignore_index=True,
     )
 
+    from urbanriskkit.modeling import order_monthly_metric_columns
+    classification_all = order_monthly_metric_columns(classification_all)
+    regression_all = order_monthly_metric_columns(regression_all)
+
     classification_csv = output_dir / "monthly_ablation_classification_metrics.csv"
     regression_csv = output_dir / "monthly_ablation_regression_metrics.csv"
 
-    classification_all.to_csv(
-        classification_csv,
-        index=False,
-    )
+    from urbanriskkit.pipeline_config import metrics_by_cutoff_path
+    save_csv(pd.concat(classification_cutoff_tables, ignore_index=True), metrics_by_cutoff_path(classification_csv), index=False)
+    save_csv(pd.concat(regression_cutoff_tables, ignore_index=True), metrics_by_cutoff_path(regression_csv), index=False)
+    save_csv(classification_all, classification_csv, index=False)
 
-    regression_all.to_csv(
-        regression_csv,
-        index=False,
-    )
+    save_csv(regression_all, regression_csv, index=False)
 
     print("\nMonthly ablation classification summary")
     with pd.option_context(
@@ -173,13 +215,13 @@ def run_monthly_ablation_evaluation(config_path: str | Path) -> None:
                     "model",
                     "roc_auc",
                     "average_precision",
-                    "top_5_lift",
-                    "top_10_lift",
-                    "top_20_lift",
-                    "top_30_lift",
+                    "monthly_mean_top_5_lift",
+                    "monthly_mean_top_10_lift",
+                    "monthly_mean_top_20_lift",
+                    "monthly_mean_top_30_lift",
                 ]
             ].sort_values(
-                ["top_30_lift", "top_5_lift"],
+                ["monthly_mean_top_30_lift", "monthly_mean_top_5_lift"],
                 ascending=False,
             )
         )
@@ -198,13 +240,13 @@ def run_monthly_ablation_evaluation(config_path: str | Path) -> None:
                     "model",
                     "mae",
                     "mean_poisson_deviance",
-                    "top_5_lift",
-                    "top_10_lift",
-                    "top_20_lift",
-                    "top_30_lift",
+                    "monthly_mean_top_5_lift",
+                    "monthly_mean_top_10_lift",
+                    "monthly_mean_top_20_lift",
+                    "monthly_mean_top_30_lift",
                 ]
             ].sort_values(
-                ["top_30_lift", "top_5_lift"],
+                ["monthly_mean_top_30_lift", "monthly_mean_top_5_lift"],
                 ascending=False,
             )
         )

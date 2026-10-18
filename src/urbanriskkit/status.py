@@ -4,11 +4,10 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
-from urbanriskkit.pipeline_config import get_dataset_names, load_city_config
+from urbanriskkit.pipeline_config import PROJECT_ROOT, get_dataset_names, load_city_config, effective_artifact_paths
 from urbanriskkit.validation import validate_city_config, validate_source_config
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_ROOT = PROJECT_ROOT / "config" / "cities"
 ALL_WORKFLOW_KEYS = (
     "download",
@@ -51,7 +50,7 @@ def list_city_configs(config_root: Path = DEFAULT_CONFIG_ROOT) -> list[Path]:
 
 def inspect_cities(
     config_root: Path = DEFAULT_CONFIG_ROOT,
-    project_root: Path = PROJECT_ROOT,
+    project_root: Path | None = None,
 ) -> list[dict[str, Any]]:
     cities = []
     for config_path in list_city_configs(config_root):
@@ -87,7 +86,7 @@ def inspect_cities(
 
 def inspect_city_config(
     config_path: str | Path,
-    project_root: Path = PROJECT_ROOT,
+    project_root: Path | None = None,
 ) -> dict[str, Any]:
     config_path = Path(config_path)
     try:
@@ -109,6 +108,7 @@ def inspect_city_config(
             except Exception as source_exc:
                 source_validation_error = str(source_exc)
 
+    project_root = Path(project_root or config.get("_project_root", PROJECT_ROOT))
     city = str(config.get("city") or config_path.parent.name)
     workflow_availability = _workflow_availability(
         config,
@@ -119,7 +119,18 @@ def inspect_city_config(
         _build_stage_statuses(config, project_root),
         workflow_availability,
     )
+    from urbanriskkit.manifests import apply_manifest_status
+    stages = apply_manifest_status(config, stages)
     outputs = discover_artifacts(config, project_root)
+    from urbanriskkit.manifests import output_paths
+    owners = {str(path.resolve()): stage.state for stage in stages
+              for path in output_paths(config, stage.key)}
+    ablation_state = next(stage.state for stage in stages if stage.key == "ablation")
+    for artifact in outputs:
+        state = owners.get(str(Path(artifact["path"]).resolve()))
+        if "_monthly_ablation_" in Path(artifact["path"]).name:
+            state = ablation_state
+        artifact["state"] = "stale" if artifact["exists"] and state == "stale" else "available" if artifact["exists"] else "missing"
     runnable_steps = [
         key for key in ALL_WORKFLOW_KEYS if workflow_availability[key]["available"]
     ]
@@ -144,6 +155,8 @@ def inspect_city_config(
         "workflow_availability": workflow_availability,
         "stages": [stage.to_dict() for stage in stages],
         "outputs": outputs,
+        "preparation_reports": _preparation_reports(config),
+        "monthly_proposal": _monthly_proposal(config),
     }
 
 
@@ -153,7 +166,7 @@ def _workflow_availability(
     validation_error: str | None,
     source_validation_error: str | None,
 ) -> dict[str, dict[str, Any]]:
-    pipeline = config.get("pipeline", {})
+    pipeline = {**effective_artifact_paths(config), **config.get("pipeline", {})}
     enabled_workflows = set(pipeline.get("enabled_workflows", ALL_WORKFLOW_KEYS))
     missing_by_step = _missing_workflow_requirements(config)
     execution_notes = _workflow_execution_notes(config)
@@ -204,7 +217,7 @@ def _workflow_availability(
 
 
 def _missing_workflow_requirements(config: dict[str, Any]) -> dict[str, list[str]]:
-    pipeline = config.get("pipeline", {})
+    pipeline = {**effective_artifact_paths(config), **config.get("pipeline", {})}
     has_weather = bool(config.get("weather", {}).get("daily_summaries"))
     has_auxiliary_events = bool(
         get_dataset_names(config, "auxiliary_events", required=False)
@@ -224,39 +237,14 @@ def _missing_workflow_requirements(config: dict[str, Any]) -> dict[str, list[str
             "Configure supervised_cutoffs or temporal_baseline_backtest cutoffs."
         )
 
+    # Dates can be proposed after intermediate preparation; execution validates coverage.
     monthly = []
-    monthly += missing_keys(
-        ("monthly_supervised_gpkg", "monthly_supervised_csv"),
-        "Configure pipeline.monthly_supervised_gpkg and monthly_supervised_csv.",
-    )
-    monthly += missing_keys(
-        (
-            "monthly_supervised_start",
-            "monthly_supervised_end",
-            "monthly_future_window_months",
-        ),
-        "Configure the monthly cutoff range and future window.",
-    )
-
-    monthly_evaluation = list(monthly)
-    monthly_evaluation += missing_keys(
-        (
-            "monthly_temporal_holdout_classification_gpkg",
-            "monthly_temporal_holdout_regression_gpkg",
-            "monthly_temporal_holdout_classification_metrics_csv",
-            "monthly_temporal_holdout_regression_metrics_csv",
-        ),
-        "Configure all monthly temporal holdout output paths.",
-    )
-    monthly_evaluation += missing_keys(
-        ("monthly_train_end", "monthly_test_year"),
-        "Configure pipeline.monthly_train_end and monthly_test_year.",
-    )
+    monthly_evaluation = []
 
     ablation = list(monthly)
-    if not has_weather and not has_auxiliary_events:
+    if not has_weather and not has_auxiliary_events and not get_dataset_names(config, "assets", required=False):
         ablation.append(
-            "Configure at least one optional weather or auxiliary-event source "
+            "Configure at least one optional asset, weather or auxiliary-event source "
             "to compare against the base event features."
         )
     ablation += missing_keys(
@@ -273,7 +261,7 @@ def _missing_workflow_requirements(config: dict[str, Any]) -> dict[str, list[str
 
 
 def _workflow_execution_notes(config: dict[str, Any]) -> dict[str, str]:
-    pipeline = config.get("pipeline", {})
+    pipeline = {**effective_artifact_paths(config), **config.get("pipeline", {})}
     asset_datasets = get_dataset_names(config, "assets", required=False)
     auxiliary_datasets = get_dataset_names(
         config, "auxiliary_events", required=False
@@ -329,8 +317,9 @@ def _apply_workflow_details(
 
 def discover_artifacts(
     config: dict[str, Any],
-    project_root: Path = PROJECT_ROOT,
+    project_root: Path | None = None,
 ) -> list[dict[str, Any]]:
+    project_root = Path(project_root or config.get("_project_root", PROJECT_ROOT))
     candidates: dict[Path, str] = {}
 
     boundary = config.get("boundary", {})
@@ -345,9 +334,15 @@ def discover_artifacts(
     if weather.get("local_path"):
         candidates[resolve_project_path(weather["local_path"], project_root)] = "Weather"
 
-    for key, value in config.get("pipeline", {}).items():
+    for key, value in {**effective_artifact_paths(config), **config.get("pipeline", {})}.items():
         if isinstance(value, str) and _looks_like_artifact_path(value):
             candidates[resolve_project_path(value, project_root)] = _humanize(key)
+
+    # Include derived reports even when explicit summaries live outside city scan roots.
+    from urbanriskkit.manifests import output_paths
+    for step in ("monthly_evaluation", "ablation"):
+        for path in output_paths(config, step):
+            candidates.setdefault(path, _humanize(path.stem))
 
     city = str(config.get("city", "city"))
     scan_roots = (
@@ -414,7 +409,7 @@ def _build_stage_statuses(
     config: dict[str, Any],
     project_root: Path,
 ) -> list[ArtifactStatus]:
-    pipeline = config.get("pipeline", {})
+    pipeline = {**effective_artifact_paths(config), **config.get("pipeline", {})}
     source_paths = _source_paths(config, project_root)
     stages = [
         _paths_status(
@@ -691,3 +686,34 @@ def _format_size(size: int) -> str:
             return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
         value /= 1024
     return f"{size} B"
+
+
+def _preparation_reports(config):
+    import json
+    root = Path(config.get("_project_root", PROJECT_ROOT)) / "outputs" / "reports" / config.get("city", "city") / "preparation"
+    reports = []
+    for path in sorted(root.glob("*.json")):
+        try:
+            reports.append(json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            continue
+    return reports
+
+
+def _monthly_proposal(config):
+    from urbanriskkit.temporal import MONTHLY_KEYS, resolve_monthly_parameters
+    pipeline = config.get("pipeline", {})
+    configured = {k:v for k,v in pipeline.items() if k in MONTHLY_KEYS}
+    names = set(get_dataset_names(config, "events", required=False))
+    dates = []
+    for report in _preparation_reports(config):
+        if report.get("dataset") in names and report.get("status") == "complete":
+            period = report.get("effective_date_range", {})
+            dates.extend([period.get("start"), period.get("end")])
+    if not dates:
+        return {"parameters":configured, "note":"Prepare intermediate data to propose dates from observed coverage."}
+    try:
+        parameters, _, _ = resolve_monthly_parameters(dates, pipeline)
+        return {"parameters":parameters, "note":"Proposed from observed normalized coverage. Review completeness warnings and adjust before running."}
+    except ValueError as exc:
+        return {"parameters":configured, "note":str(exc)}

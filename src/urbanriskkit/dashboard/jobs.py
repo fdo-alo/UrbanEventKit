@@ -1,17 +1,19 @@
 from __future__ import annotations
 
-import contextlib
-import io
 import threading
 import traceback
 import uuid
+import json
+import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from urbanriskkit.workflows import WORKFLOW_STEPS, plan_workflow, run_workflow_step
+from urbanriskkit.workflows import WORKFLOW_STEPS, plan_workflow
 
 
 def _now() -> str:
@@ -49,33 +51,31 @@ class PipelineJob:
         return data
 
 
-class _LineWriter(io.TextIOBase):
-    def __init__(self, append_line) -> None:
-        self.append_line = append_line
-        self.buffer = ""
-
-    def write(self, text: str) -> int:
-        self.buffer += text
-        while "\n" in self.buffer:
-            line, self.buffer = self.buffer.split("\n", 1)
-            if line.strip():
-                self.append_line(line.rstrip())
-        return len(text)
-
-    def flush(self) -> None:
-        if self.buffer.strip():
-            self.append_line(self.buffer.rstrip())
-        self.buffer = ""
-
-
 class JobManager:
-    def __init__(self, max_workers: int = 1) -> None:
+    def __init__(self, max_workers: int = 1, state_dir: str | Path | None = None) -> None:
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,
             thread_name_prefix="urbanriskkit",
         )
         self._jobs: dict[str, PipelineJob] = {}
         self._lock = threading.Lock()
+        self._processes = {}
+        self._cancelled = set()
+        self._state_dir = Path(state_dir) if state_dir else None
+        if self._state_dir:
+            self._state_dir.mkdir(parents=True, exist_ok=True)
+            for path in self._state_dir.glob("*.json"):
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    job = PipelineJob(**data)
+                    if job.status in {"running", "queued"}:
+                        job.status = "interrupted"
+                        job.error = "Dashboard stopped during execution. Run again to resume from valid stages."
+                        job.finished_at = _now()
+                    self._jobs[job.id] = job
+                    self._persist(job)
+                except (ValueError, OSError, TypeError):
+                    continue
 
     def create_job(
         self,
@@ -86,7 +86,10 @@ class JobManager:
         overwrite: bool = False,
         step_options: dict[str, dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        planned_steps = plan_workflow(config_path, selected_steps)
+        selected_for_plan = list(selected_steps)
+        if (step_options or {}).get("monthly") and set(selected_steps) & {"monthly_evaluation", "ablation"}:
+            selected_for_plan.insert(0, "monthly")
+        planned_steps = plan_workflow(config_path, selected_for_plan)
         job = PipelineJob(
             id=uuid.uuid4().hex,
             city=city,
@@ -97,7 +100,18 @@ class JobManager:
             step_options=step_options or {},
         )
         with self._lock:
+            from urbanriskkit.pipeline_config import load_city_config
+            from urbanriskkit.manifests import output_paths
+            desired = {p.resolve() for step in planned_steps for p in output_paths(load_city_config(config_path), step)}
+            for existing in self._jobs.values():
+                if existing.status in {"running", "queued"}:
+                    if Path(existing.config_path).resolve() == Path(config_path).resolve():
+                        raise ValueError("This city already has an active job. Wait or cancel it first.")
+                    occupied = {p.resolve() for step in existing.planned_steps for p in output_paths(load_city_config(existing.config_path),step)}
+                    if desired & occupied:
+                        raise ValueError("An active job writes to the same artifact paths.")
             self._jobs[job.id] = job
+            self._persist(job)
             self._prune_jobs()
         self._executor.submit(self._run_job, job.id)
         return job.to_dict()
@@ -117,41 +131,67 @@ class JobManager:
             self._update(job_id, status="completed", progress=100, finished_at=_now())
             return
 
-        writer = _LineWriter(lambda line: self._append_log(job_id, line))
         try:
-            with contextlib.redirect_stdout(writer), contextlib.redirect_stderr(writer):
-                for index, step_key in enumerate(job.planned_steps):
-                    step = WORKFLOW_STEPS[step_key]
-                    self._update(
-                        job_id,
-                        current_step=step_key,
-                        progress=int(index / total * 100),
-                    )
-                    self._append_log(job_id, f"Starting: {step.label}")
-                    run_workflow_step(
-                        step_key,
-                        job.config_path,
-                        overwrite=job.overwrite,
-                        options=job.step_options.get(step_key),
-                    )
-                    writer.flush()
-                    self._complete_step(job_id, step_key, int((index + 1) / total * 100))
-            self._update(
-                job_id,
-                status="completed",
-                current_step=None,
-                progress=100,
-                finished_at=_now(),
-            )
+            for index, step_key in enumerate(job.planned_steps):
+                if job_id in self._cancelled:
+                    self._update(job_id, status="cancelled", finished_at=_now())
+                    return
+                self._update(job_id, current_step=step_key, progress=int(index / total * 100))
+                self._append_log(job_id, f"Starting: {WORKFLOW_STEPS[step_key].label}")
+                self._execute_step(job, step_key)
+                if job_id in self._cancelled:
+                    self._update(job_id, status="cancelled", finished_at=_now())
+                    return
+                self._complete_step(job_id, step_key, int((index + 1) / total * 100))
+            self._update(job_id, status="completed", current_step=None, progress=100, finished_at=_now())
         except Exception as exc:
-            writer.flush()
             self._append_log(job_id, traceback.format_exc())
-            self._update(
-                job_id,
-                status="failed",
-                error=str(exc),
-                finished_at=_now(),
-            )
+            self._update(job_id, status="cancelled" if job_id in self._cancelled else "failed",
+                         error=str(exc), finished_at=_now())
+
+    def _execute_step(self, job, step_key):
+        command = [sys.executable, "-u", "-m", "urbanriskkit.worker", step_key,
+                   job.config_path, json.dumps({"overwrite":job.overwrite, "options":job.step_options.get(step_key)})]
+        environment = dict(os.environ)
+        package_root = str(Path(__file__).resolve().parents[2])
+        environment["PYTHONPATH"] = os.pathsep.join(filter(None, [package_root, environment.get("PYTHONPATH")]))
+        environment["PYTHONIOENCODING"] = "utf-8"
+        environment["URBANRISKKIT_SUPERVISED_WORKER"] = "1"
+        process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, encoding="utf-8", errors="replace", env=environment,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with self._lock:
+            self._processes[job.id] = process
+            if job.id in self._cancelled:
+                process.terminate()
+        try:
+            for line in process.stdout:
+                if line.strip():
+                    self._append_log(job.id, line.rstrip())
+            if process.wait() != 0 and job.id not in self._cancelled:
+                raise RuntimeError(f"Workflow {step_key} failed; see worker log.")
+        finally:
+            process.stdout.close()
+            process.stdin.close()
+            with self._lock:
+                self._processes.pop(job.id, None)
+
+    def cancel_job(self, job_id):
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job.status in {"queued", "running"}:
+                self._cancelled.add(job_id)
+                process = self._processes.get(job_id)
+                if process is not None and process.poll() is None:
+                    process.terminate()
+            return job.to_dict()
+
+    def _persist(self, job):
+        if self._state_dir:
+            from urbanriskkit.manifests import atomic_json
+            atomic_json(self._state_dir / f"{job.id}.json", asdict(job))
 
     def _append_log(self, job_id: str, line: str) -> None:
         with self._lock:
@@ -165,12 +205,14 @@ class JobManager:
             job = self._jobs[job_id]
             job.completed_steps.append(step_key)
             job.progress = progress
+            self._persist(job)
 
     def _update(self, job_id: str, **changes: Any) -> None:
         with self._lock:
             job = self._jobs[job_id]
             for key, value in changes.items():
                 setattr(job, key, value)
+            self._persist(job)
 
     def _get(self, job_id: str) -> PipelineJob:
         with self._lock:
@@ -180,7 +222,7 @@ class JobManager:
         completed = [
             job_id
             for job_id, job in self._jobs.items()
-            if job.status in {"completed", "failed"}
+            if job.status in {"completed", "failed", "cancelled", "interrupted"}
         ]
         for job_id in completed[:-25]:
             self._jobs.pop(job_id, None)

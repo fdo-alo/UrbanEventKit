@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from urbanriskkit.io import resolve_local_path
+from urbanriskkit.date_boundaries import cutoff_reference_time
 
 import numpy as np
 import pandas as pd
@@ -33,7 +34,7 @@ def load_daily_weather(weather_config: dict) -> pd.DataFrame:
         PRCP: tenths of millimeters
         TMAX/TMIN: tenths of degrees Celsius
     """
-    local_path = Path(weather_config["local_path"])
+    local_path = resolve_local_path(weather_config)
 
     if not local_path.exists():
         raise FileNotFoundError(f"Weather file not found: {local_path}")
@@ -66,6 +67,7 @@ def load_daily_weather(weather_config: dict) -> pd.DataFrame:
     weather["date"] = pd.to_datetime(
         weather["DATE"],
         errors="coerce",
+        format=weather_config.get("date_format"),
     )
 
     weather = weather.loc[
@@ -139,7 +141,7 @@ def summarize_weather_before_cutoff(
     These features are global city-level features for the cutoff date.
     They must only use weather data on or before cutoff_date.
     """
-    cutoff_date = pd.Timestamp(cutoff_date)
+    cutoff_date = cutoff_reference_time(cutoff_date)
 
     weather = weather.copy()
     weather["date"] = pd.to_datetime(

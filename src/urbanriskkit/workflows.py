@@ -67,7 +67,7 @@ def _monthly(
         run_build_monthly_weather_supervised_table,
     )
 
-    run_build_monthly_weather_supervised_table(config_path)
+    run_build_monthly_weather_supervised_table(config_path, options=options)
 
 
 def _monthly_evaluation(
@@ -77,7 +77,7 @@ def _monthly_evaluation(
         run_monthly_temporal_holdout_evaluation,
     )
 
-    run_monthly_temporal_holdout_evaluation(config_path)
+    run_monthly_temporal_holdout_evaluation(config_path, options=options)
 
 
 def _ablation(
@@ -85,7 +85,7 @@ def _ablation(
 ) -> None:
     from urbanriskkit.experimental.ablation import run_monthly_ablation_evaluation
 
-    run_monthly_ablation_evaluation(config_path)
+    run_monthly_ablation_evaluation(config_path, options=options)
 
 
 WORKFLOW_STEPS: dict[str, WorkflowStep] = {
@@ -219,4 +219,41 @@ def run_workflow_step(
         step = WORKFLOW_STEPS[step_key]
     except KeyError as exc:
         raise ValueError(f"Unknown workflow step: {step_key}") from exc
-    step.runner(config_path, overwrite, options)
+    from urbanriskkit.pipeline_config import load_city_config
+    from urbanriskkit.manifests import (atomic_json, identity, manifest_path, manifest_valid,
+                                       output_paths, provenance)
+    config = load_city_config(config_path)
+    if not overwrite and manifest_valid(config, step_key, options):
+        print(f"Skipping current workflow: {step_key}")
+        return
+    import sys
+    from importlib.metadata import version, PackageNotFoundError
+    versions = {"python": sys.version}
+    for package in ("pandas", "geopandas", "scikit-learn", "shapely"):
+        try:
+            versions[package] = version(package)
+        except PackageNotFoundError:
+            versions[package] = "unavailable"
+    from urbanriskkit.pipeline_config import effective_artifact_paths
+    record = {"status": "running", "provenance": provenance(config, step_key, options),
+              "resolved_artifact_paths": effective_artifact_paths(config), "runtime_versions": versions}
+    atomic_json(manifest_path(config, step_key), record)
+    try:
+        from urbanriskkit.export import capture_exports
+        with capture_exports() as published:
+            step.runner(config_path, overwrite, options)
+        paths = list(dict.fromkeys([*output_paths(config, step_key), *published]))
+        if not all(path.is_file() for path in paths):
+            raise RuntimeError(f"Workflow {step_key} did not produce all expected artifacts.")
+        current_provenance = provenance(load_city_config(config_path), step_key, options)
+        if step_key != "download" and current_provenance["fingerprint"] != record["provenance"]["fingerprint"]:
+            raise RuntimeError("Inputs or configuration changed during execution; rerun this stage.")
+        record.update(status="complete", provenance=current_provenance,
+                      artifacts=[identity(path) for path in paths])
+    except BaseException as exc:
+        record.update(status="failed", error=str(exc))
+        raise
+    finally:
+        from datetime import datetime, timezone
+        record["updated_at"] = datetime.now(timezone.utc).isoformat()
+        atomic_json(manifest_path(config, step_key), record)

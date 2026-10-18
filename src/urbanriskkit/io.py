@@ -2,6 +2,8 @@ from pathlib import Path
 import geopandas as gpd
 import pandas as pd
 import requests
+import os
+import tempfile
 
 
 def resolve_local_path(dataset_config: dict) -> Path:
@@ -25,7 +27,22 @@ def load_dataset(dataset_config: dict):
         return gpd.read_file(path, layer=layer)
 
     if file_format == "csv":
-        return pd.read_csv(path)
+        chunksize = dataset_config.get("csv_chunksize")
+        read_options = {}
+        if dataset_config.get("read_columns"):
+            read_options["usecols"] = dataset_config["read_columns"]
+        if not chunksize:
+            return pd.read_csv(path, **read_options)
+        from urbanriskkit.cleaning import apply_row_filters
+        frames = []
+        original_rows = 0
+        with pd.read_csv(path, chunksize=int(chunksize), **read_options) as chunks:
+            for chunk in chunks:
+                original_rows += len(chunk)
+                frames.append(apply_row_filters(chunk, dataset_config.get("row_filters")))
+        result = pd.concat(frames, ignore_index=True) if frames else pd.read_csv(path, nrows=0, **read_options)
+        result.attrs["read_original_rows"] = original_rows
+        return result
 
     raise ValueError(f"Unsupported dataset format: {file_format}")
 
@@ -48,10 +65,16 @@ def download_dataset(dataset_config: dict, overwrite: bool = False):
         print(f"Skipping existing file: {local_path}")
         return local_path
 
-    response = requests.get(url, timeout=60)
-    response.raise_for_status()
-
-    local_path.write_bytes(response.content)
+    fd, temporary = tempfile.mkstemp(dir=local_path.parent, suffix=".download")
+    try:
+        with os.fdopen(fd, "wb") as stream, requests.get(url, timeout=60, stream=True) as response:
+            response.raise_for_status()
+            for chunk in response.iter_content(chunk_size=1024*1024):
+                stream.write(chunk)
+        os.replace(temporary, local_path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     print(f"Downloaded: {local_path}")
 
     return local_path

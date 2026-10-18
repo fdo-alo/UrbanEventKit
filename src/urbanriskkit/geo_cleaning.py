@@ -65,6 +65,7 @@ def remove_invalid_geometries(
     valid_mask = (
         gdf.geometry.notna()
         & ~gdf.geometry.is_empty
+        & gdf.geometry.is_valid
     )
 
     return gdf.loc[valid_mask].copy()

@@ -29,7 +29,7 @@ a { color: inherit; }
   border-bottom: 3px solid #3d9b75;
 }
 .brand { font-weight: 700; text-decoration: none; }
-.page-shell { max-width: 1440px; margin: 0 auto; padding: 28px; }
+.page-shell { width: 100%; margin: 0; padding: 28px clamp(16px, 2vw, 36px); }
 .page-heading, .section-heading, .city-card-header, .city-card-footer, .workflow-actions, .job-header {
   display: flex;
   align-items: center;
@@ -109,9 +109,11 @@ a { color: inherit; }
 .status-item div > span { margin-top: 3px; color: var(--muted); font-size: 11px; }
 .status-unavailable { background: #fafbfb; }
 
-.workspace-grid { display: grid; grid-template-columns: minmax(370px, .8fr) minmax(560px, 1.35fr); gap: 18px; align-items: start; }
+.workspace-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
 .workflow-panel, .outputs-panel, .adapter-panel, .mapping-panel, .mapping-card, .mapping-result { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
-.workflow-panel { padding: 18px; }
+.workflow-panel { min-width: 0; padding: 18px; }
+.outputs-panel { min-width: 0; }
+.workflow-panel > .section-heading { flex-wrap: wrap; }
 .outputs-panel .section-heading { padding: 18px; border-bottom: 1px solid var(--border); }
 .adapter-panel { margin-bottom: 18px; padding: 18px; }
 .adapter-panel .section-heading p:not(.eyebrow), .section-copy { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
@@ -143,9 +145,11 @@ a { color: inherit; }
 .backtest-options legend { padding: 0 5px; font-size: 12px; font-weight: 700; }
 .backtest-options > p { margin: 0 0 12px; color: var(--muted); font-size: 11px; line-height: 1.4; }
 .option-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
-.option-grid label, .option-grid span, .option-grid small { display: block; }
-.option-grid span { margin-bottom: 5px; font-size: 11px; font-weight: 650; }
-.option-grid input, .option-grid select { width: 100%; min-height: 34px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+.option-grid label { display: flex; flex-direction: column; min-width: 0; }
+.option-grid span, .option-grid small { display: block; }
+.option-grid span { display: flex; align-items: flex-end; min-height: 2.8em; margin-bottom: 5px; font-size: 11px; font-weight: 650; line-height: 1.4; }
+.option-grid input, .option-grid select { min-width: 0; width: 100%; min-height: 34px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; background: #fff; }
+.backtest-options > .option-grid { margin-bottom: 12px; }
 .option-grid small { margin-top: 4px; color: var(--muted); font-size: 10px; }
 .workflow-actions { margin-top: 14px; }
 .compact-check { min-height: auto; padding: 0; border: 0; align-items: center; font-size: 12px; }
@@ -229,3 +233,5 @@ td code { margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 10p
   .mapping-actions { grid-template-columns: 1fr; }
   th:first-child { width: 48%; }
 }
+
+.status-stale { background: #c27b17; }

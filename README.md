@@ -199,3 +199,25 @@ or by passing a config path directly:
 ```bash
 python main.py --config config/cities/<city_slug>/datasets.yaml
 ```
+
+
+## Reproducibility and audit reports
+
+Use the workflow registry through the CLI or dashboard to record provenance and reuse current results. Existing outputs without a valid manifest appear as **Stale**; inspecting status never rebuilds them. `--overwrite` forces the selected steps and permits redownloading sources.
+
+Preparation and temporal coverage reports are written under `outputs/reports/<city>/`. Monthly output paths have city-specific defaults. Missing monthly dates can be proposed from normalized coverage and reviewed in the dashboard. Training labels must finish by `monthly_train_end`, including their complete calendar-month horizon.
+
+The heuristic score is a priority index. Classification probabilities are not assumed calibrated; regression outputs estimate future counts. Baseline CSVs now contain a `method` column for historical frequency, recent frequency and the heuristic comparison.
+
+See [the technical audit implementation report](docs/AUDIT_IMPLEMENTATION.md) for changes by priority, tests, configuration options, and historical results that should be regenerated.
+
+
+Monthly model summaries use explicit Top-K aggregation names:
+
+| Column family | Meaning |
+| --- | --- |
+| `monthly_mean_top_*` | Primary: equal weight for each monthly cutoff |
+| `monthly_weighted_top_*` | Per-cutoff selection, weighted by future event volume |
+| `global_top_*` | Alternative: a single ranking over pooled cell-cutoff rows |
+
+Classification, regression and ablation summaries export no ambiguous `top_*` columns or duplicate `primary_top_*` aliases. They place the primary monthly means first, and include a `_by_cutoff.csv` detail report. Existing summary files must be regenerated to adopt this development contract.

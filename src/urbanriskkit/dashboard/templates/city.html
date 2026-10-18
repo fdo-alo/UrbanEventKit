@@ -16,6 +16,42 @@
 <div class="message message-error">{{ city_status.validation_error }}</div>
 {% endif %}
 
+{% if city_status.preparation_reports %}
+<section class="adapter-panel">
+  <h2>Data preparation</h2>
+  {% for report in city_status.preparation_reports %}
+  <details><summary>{{ report.dataset }} / {{ report.status }} / {{ report.original_rows }} original; {{ report.final_rows|default('?') }} used</summary>
+    <p>After filters: {{ report.after_row_filters }}; invalid dates: {{ report.rejected_invalid_dates }}; invalid geometry: {{ report.rejected_invalid_geometry }}; outside bounds: {{ report.outside_geographic_bounds }}; configured cleanup: {{ report.removed_configured_cleanup }}.</p>
+    <p>Exact duplicates detected: {{ report.exact_duplicate_rows }}; distinct records sharing an ID: {{ report.repeated_identifiers_distinct_rows }}. {{ report.duplicate_note }}</p>
+    <p>CRS: {{ report.original_crs }} to {{ report.analysis_crs }}. Dates: {{ report.effective_date_range }}.</p>
+    {% for warning in report.warnings %}<p class="message">Warning: {{ warning }}</p>{% endfor %}
+    {% if report.timestamp_audit %}
+    <details><summary>Timestamp and calendar-boundary checks</summary>
+      <p>{{ report.timestamp_audit.interpretation }}</p>
+      <p>{{ report.timestamp_audit.interval_convention }}</p>
+      <p>Identical rows remaining: {{ report.timestamp_audit.exact_duplicate_rows }}; rows sharing timestamps: {{ report.timestamp_audit.repeated_timestamp_rows }}; exact midnight timestamps: {{ report.timestamp_audit.midnight_exact_rows }}.</p>
+      <p>January 1 records by year (00:00 hour / 01:00 hour): {{ report.timestamp_audit.january_first_by_year }}</p>
+      <p>24:00 dates normalized: {{ report.normalized_24_hour_dates|default({}) }}; equivalent midnight records removed: {{ report.removed_equivalent_midnight_rows|default(0) }}; conflicting ID/time groups retained: {{ report.midnight_identity_conflict_groups|default(0) }}.</p>
+      <p>Identical rows removed by explicit configuration: {{ report.removed_exact_duplicates|default(0) }}.</p>
+    </details>
+    {% endif %}
+    {% if report.temporal_coverage %}
+    <details><summary>Temporal coverage and suspicious periods</summary>
+      <p>{{ report.temporal_coverage.interpretation }}</p>
+      {% if report.temporal_coverage.anomaly_detection %}
+      <p>Seasonal checks compare each month with the same month in up to {{ report.temporal_coverage.anomaly_detection.lookback_years }} prior years (at least {{ report.temporal_coverage.anomaly_detection.minimum_prior_same_months }} references). With insufficient seasonal history, only abrupt low counts are checked against nearby months. Potentially partial edge months are excluded from statistical alerts.</p>
+      {% endif %}
+      <p>Monthly counts: {{ report.temporal_coverage.monthly_counts }}</p>
+      <p>Yearly counts: {{ report.temporal_coverage.yearly_counts }}</p>
+      {% for period in report.temporal_coverage.suspect_periods %}<p class="message">{{ period.month }}: {{ period.count }} records. {{ period.reasons|join('; ') }}{% if period.reference_method %} Reference: {{ period.reference_method }}, {{ period.reference_count }} months, median {{ period.reference_median }}.{% endif %}</p>{% endfor %}
+    </details>
+    {% endif %}
+    {% if report.error %}<p class="message message-error">Error: {{ report.error }}</p>{% endif %}
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+
 <section class="adapter-panel">
   <div class="section-heading">
     <div>
@@ -40,6 +76,13 @@
     </article>
     {% endfor %}
   </div>
+</section>
+
+<section class="adapter-panel">
+  <h2>Interpretation of results</h2>
+  <p>The normalized heuristic score is a priority index for the configured phenomenon. It has no probability or expected-loss units. A classification output estimates the probability of the configured target class over its future window; calibration must be assessed separately. A count regression output estimates incident counts over that window.</p>
+  <p>Top-K Capture measures the fraction of future records captured in the selected cells. Lift compares capture with the existing random reference. Frequency benchmarks compare the same cells, cutoffs and horizons. Asset associations require interpretation for the phenomenon studied.</p>
+  <p>For monthly models, use <code>monthly_mean_top_*_capture_rate</code> and <code>monthly_mean_top_*_lift</code> to compare a separate Top-K budget at each monthly cutoff. <code>global_top_*</code> pools all cell-month rows and is an alternative research metric. Monthly summaries use only explicit aggregation names. <code>monthly_weighted_top_*</code> weights monthly captures by their future event totals. Per-cutoff CSVs show each model's monthly results; overlapping forecast windows can count the same incident at multiple reference dates.</p>
 </section>
 
 <section class="status-strip" id="status-strip">
@@ -80,6 +123,7 @@
           <span class="check-content">
             <span class="check-title">
               {{ step.label }}
+              {% if stage and stage.state == 'stale' %}<span class="partial-label" data-artifact-badge>Stale</span>{% endif %}
               {% if stage and stage.state == 'ready' %}<span class="available-label" data-artifact-badge>Available</span>{% endif %}
               {% if stage and stage.state == 'partial' and step_enabled %}<span class="partial-label" data-artifact-badge>Partial</span>{% endif %}
               {% if stage and stage.state == 'missing' and step_enabled %}<span class="missing-label" data-artifact-badge>Missing</span>{% endif %}
@@ -107,6 +151,19 @@
         </label>
         {% endfor %}
       </div>
+      <fieldset class="backtest-options">
+        <legend>Monthly temporal parameters</legend>
+        <p>{{ city_status.monthly_proposal.note }}</p>
+        <div class="option-grid">
+          {% for key, label, kind in [('monthly_supervised_start','First cutoff','date'), ('monthly_supervised_end','Last cutoff','date'), ('monthly_future_window_months','Horizon (calendar months)','number'), ('monthly_train_end','Training information available through','date'), ('monthly_test_year','Test year','number')] %}
+          <label for="{{ key }}">
+            <span>{{ label }}</span>
+            <input id="{{ key }}" data-monthly-option="{{ key }}" type="{{ kind }}" value="{{ city_status.monthly_proposal.parameters.get(key, '') }}" {% if kind == 'number' %}min="1" step="1"{% endif %}>
+          </label>
+          {% endfor %}
+        </div>
+        <p>Blank fields use coverage-based proposals. Only cutoffs with fully observed future windows are included.</p>
+      </fieldset>
       {% if 'baseline' in city_status.runnable_steps %}
       <fieldset class="backtest-options" id="baseline-options">
         <legend>Temporal baseline options</legend>
@@ -139,7 +196,7 @@
       <div class="workflow-actions">
         <label class="check-row compact-check">
           <input id="overwrite-input" type="checkbox">
-          <span>Overwrite downloads</span>
+          <span>Force rebuild / overwrite downloads</span>
         </label>
         <button class="button button-primary" type="submit" {% if not city_status.runnable_steps %}disabled{% endif %}>Run selected</button>
       </div>
@@ -154,6 +211,7 @@
         <span id="job-percent">0%</span>
       </div>
       <div class="progress-track"><div id="job-progress" class="progress-value"></div></div>
+      <button type="button" class="button" id="cancel-job" hidden>Cancel job</button>
       <pre id="job-logs" class="job-logs"></pre>
     </div>
     <div id="workflow-error" class="message message-error" hidden></div>
@@ -179,7 +237,7 @@
               <strong>{{ artifact.label }}</strong>
               <code title="{{ artifact.path }}">{{ artifact.path }}</code>
             </td>
-            <td><span class="file-state {{ 'available' if artifact.exists else 'missing' }}">{{ 'Available' if artifact.exists else 'Missing' }}</span></td>
+            <td><span class="file-state {{ 'available' if artifact.exists else 'missing' }}">{{ artifact.state|title }}</span></td>
             <td>{{ artifact.size or '—' }}</td>
             <td class="artifact-actions">
               <button class="button button-small" type="button" data-copy-path="{{ artifact.path }}">Copy path</button>

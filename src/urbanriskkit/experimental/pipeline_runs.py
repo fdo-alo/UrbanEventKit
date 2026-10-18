@@ -15,7 +15,7 @@ from urbanriskkit.experimental.model_experiments import (
     run_monthly_temporal_holdout_classification,
     run_monthly_temporal_holdout_count_regression,
 )
-from urbanriskkit.export import save_gpkg
+from urbanriskkit.export import save_gpkg, save_csv
 from urbanriskkit.modeling import (
     build_month_end_cutoffs,
     build_supervised_grid_table_for_cutoff,
@@ -121,10 +121,7 @@ def run_add_weather_to_supervised_table(config_path: str | Path) -> None:
         exist_ok=True,
     )
 
-    pd.DataFrame(supervised_grid_weather.drop(columns="geometry")).to_csv(
-        weather_supervised_csv_output_path,
-        index=False,
-    )
+    save_csv(pd.DataFrame(supervised_grid_weather.drop(columns='geometry')), weather_supervised_csv_output_path, index=False)
 
     print("\nWeather supervised table QA")
     print(f"Rows: {len(supervised_grid_weather):,}")
@@ -254,15 +251,9 @@ def run_temporal_holdout_evaluation(config_path: str | Path) -> None:
     classification_metrics_output_path.parent.mkdir(parents=True, exist_ok=True)
     regression_metrics_output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    classification_metrics.to_csv(
-        classification_metrics_output_path,
-        index=False,
-    )
+    save_csv(classification_metrics, classification_metrics_output_path, index=False)
 
-    regression_metrics.to_csv(
-        regression_metrics_output_path,
-        index=False,
-    )
+    save_csv(regression_metrics, regression_metrics_output_path, index=False)
 
     print(f"\nSaved temporal holdout classification grid: {classification_output_path}")
     print(f"Saved temporal holdout regression grid: {regression_output_path}")
@@ -270,7 +261,7 @@ def run_temporal_holdout_evaluation(config_path: str | Path) -> None:
     print(f"Saved temporal holdout regression metrics: {regression_metrics_output_path}")
 
 
-def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
+def run_build_monthly_weather_supervised_table(config_path: str | Path, options: dict | None = None) -> None:
     """
     Build a monthly supervised grid table with optional weather/auxiliary features.
     """
@@ -278,6 +269,7 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
     validate_city_config(config)
 
     pipeline_config = get_pipeline_config(config)
+    pipeline_config = {**pipeline_config, **(options or {})}
     weather_config = config.get("weather", {}).get("daily_summaries")
 
     intermediate_gpkg = get_pipeline_path(
@@ -304,21 +296,6 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
     event_date_column = pipeline_config.get(
         "event_date_column",
         "event_date",
-    )
-
-    start_date = pipeline_config.get(
-        "monthly_supervised_start",
-        "2018-01-31",
-    )
-
-    end_date = pipeline_config.get(
-        "monthly_supervised_end",
-        "2022-12-31",
-    )
-
-    future_window_months = pipeline_config.get(
-        "monthly_future_window_months",
-        3,
     )
 
     events, event_layers = load_role_layers(config, intermediate_gpkg, "events")
@@ -354,10 +331,13 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
         errors="coerce",
     )
 
-    cutoff_dates = build_month_end_cutoffs(
-        start_date=start_date,
-        end_date=end_date,
-    )
+    from urbanriskkit.temporal import resolve_monthly_parameters, temporal_report_path, warn_temporal_coverage
+    from urbanriskkit.manifests import atomic_json
+    effective, cutoff_dates, coverage = resolve_monthly_parameters(events[event_date_column], pipeline_config)
+    future_window_months = effective["monthly_future_window_months"]
+    warn_temporal_coverage(events[event_date_column])
+    atomic_json(temporal_report_path(config), {"effective_parameters":effective, "coverage":coverage,
+                "cutoffs":[str(c.date()) for c in cutoff_dates]})
 
     weather_features = None
     if weather_config is not None:
@@ -440,10 +420,7 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
         exist_ok=True,
     )
 
-    pd.DataFrame(monthly_supervised.drop(columns="geometry")).to_csv(
-        monthly_supervised_csv,
-        index=False,
-    )
+    save_csv(pd.DataFrame(monthly_supervised.drop(columns='geometry')), monthly_supervised_csv, index=False)
 
     print("\nMonthly weather supervised table QA")
     print(f"Rows: {len(monthly_supervised):,}")
@@ -479,7 +456,7 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path) -> None:
     print(f"Saved monthly supervised CSV: {monthly_supervised_csv}")
 
 
-def run_monthly_temporal_holdout_evaluation(config_path: str | Path) -> None:
+def run_monthly_temporal_holdout_evaluation(config_path: str | Path, options: dict | None = None) -> None:
     """
     Run temporal holdout evaluation using the monthly supervised weather table.
     """
@@ -538,6 +515,16 @@ def run_monthly_temporal_holdout_evaluation(config_path: str | Path) -> None:
         ),
     )
 
+    from urbanriskkit.temporal import temporal_report_path
+    import json
+    report_path = temporal_report_path(config)
+    stored = json.loads(report_path.read_text(encoding="utf-8"))["effective_parameters"] if report_path.exists() else {}
+    effective = {**stored, **pipeline_config, **(options or {})}
+    train_end_date = effective.get("monthly_train_end")
+    test_year = effective.get("monthly_test_year")
+    if train_end_date is None or test_year is None:
+        raise ValueError("Rebuild monthly table to propose and record temporal holdout parameters.")
+    print(f"Effective monthly evaluation parameters: {effective}")
     classification_grid, classification_metrics = (
         run_monthly_temporal_holdout_classification(
             supervised_table=monthly_supervised,
@@ -554,6 +541,16 @@ def run_monthly_temporal_holdout_evaluation(config_path: str | Path) -> None:
         )
     )
 
+    from urbanriskkit.modeling import monthly_model_ranking_report
+    from urbanriskkit.pipeline_config import metrics_by_cutoff_path
+    for grid, metrics, summary_path in ((classification_grid, classification_metrics, classification_metrics_path),
+                                        (regression_grid, regression_metrics, regression_metrics_path)):
+        save_csv(monthly_model_ranking_report(grid, metrics), metrics_by_cutoff_path(summary_path), index=False)
+    from urbanriskkit.modeling import evaluate_prioritization_benchmarks
+    benchmarks = evaluate_prioritization_benchmarks(classification_grid)
+    benchmark_path = classification_metrics_path.with_name("monthly_prioritization_benchmarks.csv")
+    benchmark_path.parent.mkdir(parents=True, exist_ok=True)
+    save_csv(benchmarks, benchmark_path, index=False)
     save_gpkg(
         classification_grid,
         output_path=classification_output_path,
@@ -584,15 +581,9 @@ def run_monthly_temporal_holdout_evaluation(config_path: str | Path) -> None:
         exist_ok=True,
     )
 
-    classification_metrics.to_csv(
-        classification_metrics_path,
-        index=False,
-    )
+    save_csv(classification_metrics, classification_metrics_path, index=False)
 
-    regression_metrics.to_csv(
-        regression_metrics_path,
-        index=False,
-    )
+    save_csv(regression_metrics, regression_metrics_path, index=False)
 
     print(f"\nSaved monthly temporal holdout classification grid: {classification_output_path}")
     print(f"Saved monthly temporal holdout regression grid: {regression_output_path}")
@@ -604,8 +595,9 @@ def run_monthly_experimental_pipeline(config_path: str | Path) -> None:
     """
     Run the optional monthly weather/auxiliary experiment pipeline.
     """
-    run_build_monthly_weather_supervised_table(config_path)
-    run_monthly_temporal_holdout_evaluation(config_path)
+    from urbanriskkit.workflows import run_workflow_step, plan_workflow
+    for step in plan_workflow(config_path, ["monthly_evaluation"]):
+        run_workflow_step(step, config_path)
 
 
 def _add_monthly_calendar_features(

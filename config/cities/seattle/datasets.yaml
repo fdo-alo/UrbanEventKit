@@ -1,0 +1,131 @@
+city: seattle
+display_name: Seattle
+default_crs: EPSG:4326
+analysis_crs: EPSG:26910
+
+boundary:
+  schema: boundary
+  local_path: data_raw/seattle/seattle_boundaries.geojson
+  format: geojson
+  geometry:
+    type: existing_geometry
+    crs: EPSG:4326
+
+datasets:
+  fire_events:
+    local_path: data_raw/seattle/fire_events.csv
+    format: csv
+    schema: risk_events
+
+    geometry:
+      type: coordinate_columns
+      latitude_column: Latitude
+      longitude_column: Longitude
+      crs: EPSG:4326
+
+    source_city: seattle
+    source_dataset: seattle_fire_911
+
+    column_map:
+      Incident Number: event_id
+      Datetime: event_date
+      Type: event_type
+
+    date_columns:
+      - event_date
+
+    row_filters:
+      - column: Type
+        in:
+          - "Fire in Building"
+          - "Fire in a Highrise"
+          - "Fire In A Highrise"
+          - "Fire in Single Family Res"
+          - "Fire In Single Family Res"
+          - "Garage Fire"
+          - "Shed Fire"
+          - "Chimney Fire"
+          - "Fire With Rescue"
+          - "Brush Fire"
+          - "Brush Fire Freeway"
+          - "Brush Fire Major"
+          - "Brush Fire W/Exp."
+          - "WBRSHX - Brush Fire / Exposure"
+          - "Bark Fire"
+          - "Encampment Fire"
+          - "Rubbish Fire"
+          - "Dumpster Fire"
+          - "Dumpster Fire W/Exp."
+
+pipeline:
+  display_name: Urban fire risk
+  feature_profile: event_only
+  dataset_roles:
+    events: fire_events
+
+pipeline:
+  display_name: Urban fire risk
+  feature_profile: event_only
+  dataset_roles:
+    events: fire_events
+
+  cell_size: 500
+  event_date_column: event_date
+
+  intermediate_gpkg: data_intermediate/seattle/fire_intermediate.gpkg
+  processed_gpkg: data_processed/seattle/fire_risk_grid.gpkg
+  risk_grid_layer: risk_grid
+
+  temporal_baseline_gpkg: data_processed/seattle/fire_temporal_baseline.gpkg
+  temporal_baseline_layer: temporal_baseline_grid
+  temporal_baseline_csv: outputs/reports/seattle/temporal_baseline.csv
+
+  temporal_baseline_main_cutoff: "2024-12-31"
+  temporal_baseline_cutoffs:
+    - "2019-12-31"
+    - "2020-12-31"
+    - "2021-12-31"
+    - "2022-12-31"
+    - "2023-12-31"
+    - "2024-12-31"
+
+  supervised_gpkg: data_processed/seattle/supervised_grid_table.gpkg
+  supervised_layer: supervised_grid_table
+  supervised_csv: outputs/reports/seattle/supervised_grid_table.csv
+
+  supervised_cutoffs:
+    - "2019-12-31"
+    - "2020-12-31"
+    - "2021-12-31"
+    - "2022-12-31"
+    - "2023-12-31"
+    - "2024-12-31"
+
+  future_window_months: 12
+  
+    # Monthly features
+  monthly_supervised_gpkg: data_processed/seattle/monthly_supervised_grid_table.gpkg
+  monthly_supervised_layer: monthly_supervised_grid_table
+  monthly_supervised_csv: outputs/reports/seattle/monthly_supervised_grid_table.csv
+
+  monthly_supervised_start: "2018-01-31"
+  monthly_supervised_end: "2025-12-31"
+  monthly_future_window_months: 3
+
+  # Temporal evaluation
+  monthly_train_end: "2023-12-31"
+  monthly_test_year: 2024
+
+  # Experimental output directories
+  ablation_output_dir: outputs/reports/seattle
+  ablation_gpkg_dir: data_processed/seattle
+  
+    # Monthly temporal holdout outputs
+  monthly_temporal_holdout_classification_gpkg: data_processed/seattle/monthly_temporal_holdout_classification.gpkg
+  monthly_temporal_holdout_regression_gpkg: data_processed/seattle/monthly_temporal_holdout_regression.gpkg
+
+  monthly_temporal_holdout_classification_metrics_csv: outputs/reports/seattle/monthly_temporal_holdout_classification_metrics.csv
+  monthly_temporal_holdout_regression_metrics_csv: outputs/reports/seattle/monthly_temporal_holdout_regression_metrics.csv
+
+  monthly_temporal_holdout_classification_layer: monthly_temporal_holdout_classification
+  monthly_temporal_holdout_regression_layer: monthly_temporal_holdout_regression
