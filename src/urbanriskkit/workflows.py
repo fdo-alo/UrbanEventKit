@@ -64,10 +64,10 @@ def _monthly(
     config_path: str | Path, overwrite: bool, options: dict | None = None
 ) -> None:
     from urbanriskkit.experimental.pipeline_runs import (
-        run_build_monthly_weather_supervised_table,
+        run_build_monthly_supervised_table,
     )
 
-    run_build_monthly_weather_supervised_table(config_path, options=options)
+    run_build_monthly_supervised_table(config_path, options=options)
 
 
 def _monthly_evaluation(

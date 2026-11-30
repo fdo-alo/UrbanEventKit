@@ -5,6 +5,7 @@ import requests
 import os
 import tempfile
 import filecmp
+import time
 
 
 def resolve_local_path(dataset_config: dict) -> Path:
@@ -68,10 +69,29 @@ def download_dataset(dataset_config: dict, overwrite: bool = False):
 
     fd, temporary = tempfile.mkstemp(dir=local_path.parent, suffix=".download")
     try:
-        with os.fdopen(fd, "wb") as stream, requests.get(url, timeout=60, stream=True) as response:
-            response.raise_for_status()
-            for chunk in response.iter_content(chunk_size=1024*1024):
-                stream.write(chunk)
+        with os.fdopen(fd, "wb") as stream:
+            for attempt in range(1, 4):
+                try:
+                    # Discard any partial response before retrying the same snapshot.
+                    stream.seek(0)
+                    stream.truncate()
+                    with requests.get(url, timeout=60, stream=True) as response:
+                        response.raise_for_status()
+                        for chunk in response.iter_content(chunk_size=1024*1024):
+                            stream.write(chunk)
+                    break
+                except (requests.ConnectionError, requests.Timeout) as exc:
+                    if attempt == 3:
+                        retained = (f"Existing local file retained: {local_path}." if local_path.is_file()
+                                    else "No local replacement was published.")
+                        raise requests.ConnectionError(
+                            f"Source download failed after 3 attempts: {url}. "
+                            f"The connection was interrupted or timed out. {retained} "
+                            "Retry source refresh later; generating a forecast from existing local inputs "
+                            "does not require source refresh."
+                        ) from exc
+                    print(f"Source connection failed; retrying download ({attempt}/3): {url}", flush=True)
+                    time.sleep(attempt)
         # Polling an unchanged remote snapshot must not invalidate all outputs.
         if local_path.is_file() and filecmp.cmp(temporary, local_path, shallow=False):
             print(f"Remote dataset unchanged: {local_path}")

@@ -1,0 +1,27 @@
+flowchart TD
+    Start(["Start: operator selects city and action"]) --> Config["Load YAML and check requirements"]
+    Config --> Valid{"Configuration and mappings complete for the action?"}
+    Valid -- No --> Fix["Show requirements; correct and save"]
+    Fix --> Config
+    Valid -- Yes --> Action{"Which action was requested?"}
+    Action -- Status --> Inspect["Inspect files, layers, and manifests"]
+    Inspect --> End(["End"])
+    Action -- Workflow --> Plan["Plan stages and dependencies that are not ready"]
+    Action -- Refresh --> Check["Lock city refresh and check sources"]
+    Check --> RefreshPlan["Check download, intermediate, and forecast"]
+    RefreshPlan --> Next
+    Plan --> Next["Take next stage"]
+    Next --> Current{"Current manifest and not forced?"}
+    Current -- Yes --> Reuse["Reuse output"]
+    Current -- No --> Run["Run stage and check expected outputs"]
+    Run --> Success{"Completed successfully?"}
+    Run -.-> Strict["Monthly strict coverage can stop publication"]
+    Strict -.-> Fail
+    Success -- No --> Fail["Record failure and log; correct before retrying"]
+    Fail --> End
+    Success -- Yes --> Save["Record provenance and artifacts"]
+    Save --> More{"More stages remaining?"}
+    Reuse --> More
+    More -- Yes --> Next
+    More -- No --> Results["Review quality, dates, and results"]
+    Results --> End

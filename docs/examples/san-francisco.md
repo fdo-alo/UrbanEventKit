@@ -1,3 +1,32 @@
+# San Francisco drainage example
+
+This city configuration uses sewer issues from San Francisco 311 as the target,
+stormwater assets as the core point inventory, and trash-related 311 reports and
+daily station weather as inputs for the optional monthly experiments.
+
+1. Copy the YAML block into `config/cities/san_francisco/datasets.yaml` at the
+   project root. The dashboard will list **San Francisco** the next time the
+   city index loads.
+2. Supply the daily summaries CSV at the `weather.daily_summaries.local_path`
+   shown below before running **Monthly**. The CSV is a separate local input.
+   Its field names and units must match the export. The three DataSF sources
+   in the example have URLs and can be fetched by the download workflow.
+3. Run the core, forecast, or optional monthly workflows as needed.
+
+```bash
+python main.py --city san_francisco --status
+python main.py --city san_francisco --run-core
+python main.py --city san_francisco --steps forecast
+python main.py --city san_francisco --steps monthly monthly_evaluation ablation
+```
+
+The dates below reproduce a historical setup. Review snapshot dates, URL row
+limits, and training and evaluation dates for the data you use. The `warn`
+policy keeps observed counts when coverage is unknown. Declare reviewed
+intervals before using a stricter policy.
+[Coverage policy reference](../source-experiments.md#coverage-policies-for-rolling-event-counts) · [Configuration reference](../configuration.md)
+
+```yaml
 city: san_francisco
 display_name: San Francisco
 default_crs: EPSG:4326
@@ -108,10 +137,12 @@ pipeline:
   dataset_roles:
     events: sewer_311_events
     assets: stormwater_assets
-    auxiliary_events: trash_311_events
 
   cell_size: 500
   event_date_column: event_date
+  forecast_horizon_months: 1
+  forecast_history_months: 12
+  forecast_max_train_cutoffs: 24
   intermediate_gpkg: data_intermediate/san_francisco/sf_drainage_intermediate.gpkg
   processed_gpkg: data_processed/san_francisco/sf_drainage_risk_grid.gpkg
   risk_grid_layer: risk_grid
@@ -142,7 +173,25 @@ pipeline:
   monthly_supervised_gpkg: data_processed/san_francisco/sf_monthly_supervised_grid_table_weather.gpkg
   monthly_supervised_layer: monthly_supervised_grid_table_weather
   monthly_supervised_csv: outputs/reports/sf_monthly_supervised_grid_table_weather.csv
-  auxiliary_event_prefix: trash
+  feature_sources:
+    trash:
+      type: point_events
+      dataset: trash_311_events
+      windows_days: [90, 365, 1095]
+      temporal_coverage:
+        action: warn
+        min_coverage: 1.0
+        # Declare reviewed intervals here when available.
+    infrastructure:
+      type: point_assets
+      dataset: stormwater_assets
+  feature_interactions:
+    - name: trash_rain_30d_product
+      inputs: [source_trash_count_90d, precip_mm_30d]
+      operation: product
+    - name: trash_per_infrastructure
+      inputs: [source_trash_count, source_infrastructure_count]
+      operation: ratio
   wet_season_months: [11, 12, 1, 2, 3, 4]
 
   monthly_supervised_start: "2018-01-31"
@@ -175,3 +224,4 @@ weather:
     units:
       precipitation: tenths_mm
       temperature: tenths_celsius
+```

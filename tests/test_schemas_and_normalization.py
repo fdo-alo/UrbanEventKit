@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import unittest
-from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 
+from city_fixtures import city_config
 from urbanriskkit.cleaning import normalize_dataset
 from urbanriskkit.pipeline_config import (
     get_dataset_name,
@@ -57,11 +59,13 @@ class SchemaNormalizationTests(unittest.TestCase):
         self.assertEqual(normalized.geometry.geom_type.tolist(), ["Point", "Point"])
         self.assertEqual(str(normalized.crs), "EPSG:4326")
 
-    def test_san_francisco_config_matches_city_contract(self) -> None:
-        config = load_city_config(
-            "config/cities/san_francisco/datasets.yaml"
-        )
-        validate_city_config(config)
+    def test_documented_san_francisco_config_matches_city_contract(self) -> None:
+        example = Path(__file__).resolve().parents[1] / "docs" / "examples" / "san-francisco.md"
+        yaml_example = example.read_text(encoding="utf-8").split("```yaml\n", 1)[1].split("\n```", 1)[0]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "datasets.yaml"
+            path.write_text(yaml_example, encoding="utf-8")
+            validate_city_config(load_city_config(path))
 
     def test_row_filters_and_cleanup_use_source_then_canonical_columns(self) -> None:
         source = pd.DataFrame(
@@ -143,46 +147,41 @@ class SchemaNormalizationTests(unittest.TestCase):
         self.assertEqual(normalized.event_magnitude_normalized.tolist(), [0.0, 1.0])
 
     def test_city_contract_requires_explicit_core_roles(self) -> None:
-        config = load_city_config(
-            "config/cities/san_francisco/datasets.yaml"
-        )
-        config = deepcopy(config)
+        config = city_config("with_assets")
         del config["pipeline"]["dataset_roles"]["assets"]
 
         with self.assertRaisesRegex(ValueError, "dataset_roles"):
             validate_city_config(config)
 
-    def test_explicit_null_role_does_not_use_san_francisco_fallback(self) -> None:
-        config = load_city_config("config/cities/mexico_city/datasets.yaml")
+    def test_explicit_null_role_disables_assets(self) -> None:
+        config = city_config("events_only")
 
         self.assertIsNone(get_dataset_name(config, "assets", required=False))
         with self.assertRaisesRegex(ValueError, "explicitly disabled"):
             get_dataset_name(config, "assets")
 
     def test_role_can_compose_multiple_normalized_datasets(self) -> None:
-        config = load_city_config("config/cities/mexico_city/datasets.yaml")
-        config = deepcopy(config)
+        config = city_config("events_only")
         config["pipeline"]["dataset_roles"]["events"] = {
-            "datasets": ["water_reports_historical", "water_reports_current"],
+            "datasets": ["reports_historical", "reports_current"],
             "operation": "concat",
         }
 
         self.assertEqual(
             get_dataset_names(config, "events"),
-            ["water_reports_historical", "water_reports_current"],
+            ["reports_historical", "reports_current"],
         )
         validate_city_config(config)
 
     def test_invalid_cell_size_is_rejected_during_config_validation(self) -> None:
-        config = load_city_config("config/cities/mexico_city/datasets.yaml")
-        config = deepcopy(config)
+        config = city_config("events_only")
         config["pipeline"]["cell_size"] = 0
 
         with self.assertRaisesRegex(ValueError, "cell_size"):
             validate_city_config(config)
 
     def test_draft_city_sources_can_be_processed(self) -> None:
-        config = load_city_config("config/cities/mexico_city/datasets.yaml")
+        config = city_config("events_only")
 
         validate_source_config(config)
 

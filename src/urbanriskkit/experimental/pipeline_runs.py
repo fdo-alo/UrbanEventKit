@@ -1,16 +1,11 @@
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
 
-from urbanriskkit.experimental.auxiliary_events import (
-    add_auxiliary_event_features_for_cutoff,
-)
-from urbanriskkit.experimental.interactions import (
-    add_trash_weather_interaction_features,
-)
 from urbanriskkit.experimental.model_experiments import (
     run_monthly_temporal_holdout_classification,
     run_monthly_temporal_holdout_count_regression,
@@ -261,7 +256,7 @@ def run_temporal_holdout_evaluation(config_path: str | Path) -> None:
     print(f"Saved temporal holdout regression metrics: {regression_metrics_output_path}")
 
 
-def run_build_monthly_weather_supervised_table(config_path: str | Path, options: dict | None = None) -> None:
+def run_build_monthly_supervised_table(config_path: str | Path, options: dict | None = None) -> None:
     """
     Build a monthly supervised grid table with optional weather/auxiliary features.
     """
@@ -299,30 +294,17 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path, options:
     )
 
     events, event_layers = load_role_layers(config, intermediate_gpkg, "events")
-    assets, asset_layers = load_role_layers(
-        config, intermediate_gpkg, "assets", required=False
-    )
-    auxiliary_events, auxiliary_event_layers = load_role_layers(
-        config, intermediate_gpkg, "auxiliary_events", required=False
-    )
     if events is None:
         raise RuntimeError("The required events role did not load any datasets.")
-    auxiliary_event_prefix = pipeline_config.get("auxiliary_event_prefix", "trash")
+    from urbanriskkit.experimental.source_features import load_sources, source_specs, add_source_features
+    configured_sources = source_specs(config)
+    source_frames = load_sources(config, intermediate_gpkg)
+    source_registry = {}
 
     print("\nMonthly feature sources")
     print(f"Events: {', '.join(event_layers)}")
-    print(f"Assets: {'configured' if asset_layers else 'not configured (omitted)'}")
+    print(f"Registered point sources: {', '.join(configured_sources) or 'none'}")
     print(f"Weather: {'configured' if weather_config is not None else 'not configured (omitted)'}")
-    print(
-        "Auxiliary events: "
-        f"{'configured' if auxiliary_event_layers else 'not configured (omitted)'}"
-    )
-
-    if auxiliary_events is not None:
-        auxiliary_events[event_date_column] = pd.to_datetime(
-            auxiliary_events[event_date_column],
-            errors="coerce",
-        )
 
     boundary = load_city_boundary(config)
 
@@ -336,8 +318,6 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path, options:
     effective, cutoff_dates, coverage = resolve_monthly_parameters(events[event_date_column], pipeline_config)
     future_window_months = effective["monthly_future_window_months"]
     warn_temporal_coverage(events[event_date_column])
-    atomic_json(temporal_report_path(config), {"effective_parameters":effective, "coverage":coverage,
-                "cutoffs":[str(c.date()) for c in cutoff_dates]})
 
     weather_features = None
     if weather_config is not None:
@@ -348,6 +328,7 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path, options:
         )
 
     supervised_tables = []
+    coverage_records = []
 
     for cutoff_date in cutoff_dates:
         print(f"\nBuilding monthly supervised table for cutoff: {cutoff_date.date()}")
@@ -355,7 +336,7 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path, options:
 
         monthly_grid = build_supervised_grid_table_for_cutoff(
             events=events,
-            assets=assets,
+            assets=None,
             boundary=boundary,
             analysis_crs=analysis_crs,
             cell_size=cell_size,
@@ -364,15 +345,11 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path, options:
             future_window_months=future_window_months,
         )
 
-        if auxiliary_events is not None:
-            monthly_grid = add_auxiliary_event_features_for_cutoff(
-                grid=monthly_grid,
-                auxiliary_events=auxiliary_events,
-                cutoff_date=cutoff_date,
-                event_date_column=event_date_column,
-                prefix=auxiliary_event_prefix,
-            )
-
+        for source, spec in configured_sources.items():
+            monthly_grid, features = add_source_features(
+                monthly_grid, source_frames[source], source, spec, cutoff_date,
+                coverage_records=coverage_records)
+            source_registry.update(features)
         supervised_tables.append(monthly_grid)
 
     monthly_supervised = pd.concat(
@@ -394,17 +371,28 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path, options:
         ),
     )
 
-    if auxiliary_events is not None and auxiliary_event_prefix == "trash":
-        monthly_supervised = add_trash_weather_interaction_features(
-            monthly_supervised
-        )
-
     monthly_supervised = gpd.GeoDataFrame(
         monthly_supervised,
         geometry="geometry",
         crs=analysis_crs,
     )
 
+    from urbanriskkit.experimental.source_features import base_registry, add_interactions
+    registry = {**base_registry(monthly_supervised), **source_registry}
+    if weather_features is not None:
+        registry.update({c: {"sources": ["weather"], "operation": "weather_summary"}
+                         for c in weather_features if c != "cutoff_date" and c not in registry})
+    monthly_supervised, registry = add_interactions(
+        monthly_supervised, registry, pipeline_config.get("feature_interactions", []))
+
+    affected = Counter((item["source"], item["status"], item["applied_action"])
+                       for item in coverage_records if item["applied_action"])
+    for (source, status, action), count in sorted(affected.items()):
+        print(f"WARNING: temporal coverage for source {source} is {status} in {count} "
+              f"cutoff/window combinations below the requirement (action: {action}). "
+              "See monthly_parameters.json for details.")
+    atomic_json(temporal_report_path(config), {"effective_parameters": effective, "coverage": coverage,
+                "cutoffs": [str(c.date()) for c in cutoff_dates], "source_window_coverage": coverage_records})
     save_gpkg(
         monthly_supervised,
         output_path=monthly_supervised_gpkg,
@@ -421,6 +409,15 @@ def run_build_monthly_weather_supervised_table(config_path: str | Path, options:
     )
 
     save_csv(pd.DataFrame(monthly_supervised.drop(columns='geometry')), monthly_supervised_csv, index=False)
+    from urbanriskkit.experimental.source_features import registry_path
+    from urbanriskkit.manifests import identity
+    atomic_json(registry_path(config), {
+        "version": 1, "features": registry, "sources": configured_sources,
+        "interactions": pipeline_config.get("feature_interactions", []),
+        "table_identity": identity(monthly_supervised_gpkg),
+        "availability_policy": "Declared unknown dates excluded; undeclared assets treated as static.",
+    })
+
 
     print("\nMonthly weather supervised table QA")
     print(f"Rows: {len(monthly_supervised):,}")
@@ -525,11 +522,17 @@ def run_monthly_temporal_holdout_evaluation(config_path: str | Path, options: di
     if train_end_date is None or test_year is None:
         raise ValueError("Rebuild monthly table to propose and record temporal holdout parameters.")
     print(f"Effective monthly evaluation parameters: {effective}")
+    from urbanriskkit.experimental.source_features import read_registry
+    registry = read_registry(config, monthly_supervised)
+    feature_columns = list(registry)
+    coverage_masked_columns = frozenset(column for column, info in registry.items() if info.get("coverage_masked"))
     classification_grid, classification_metrics = (
         run_monthly_temporal_holdout_classification(
             supervised_table=monthly_supervised,
             train_end_date=train_end_date,
             test_year=test_year,
+            feature_columns=feature_columns,
+            coverage_masked_columns=coverage_masked_columns,
         )
     )
 
@@ -538,6 +541,8 @@ def run_monthly_temporal_holdout_evaluation(config_path: str | Path, options: di
             supervised_table=monthly_supervised,
             train_end_date=train_end_date,
             test_year=test_year,
+            feature_columns=feature_columns,
+            coverage_masked_columns=coverage_masked_columns,
         )
     )
 

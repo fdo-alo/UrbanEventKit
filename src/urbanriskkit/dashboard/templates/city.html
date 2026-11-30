@@ -63,6 +63,7 @@
     <div class="artifact-actions">
       <a class="button" href="{{ url_for('download_city_configuration', city=city_status.city) }}">Download city YAML</a>
       <button class="button button-primary" type="button" data-open-dataset-upload>Add dataset</button>
+      <a class="button" href="{{ url_for('source_editor', city=city_status.city) }}">Sources and ablation</a>
     </div>
   </div>
   <div class="adapter-grid">
@@ -262,6 +263,7 @@
     <label class="field-label" for="dataset-contract">Canonical contract</label>
     <select id="dataset-contract" name="schema" required>
       <option value="risk_events">Events</option>
+      <option value="auxiliary_events">Auxiliary events</option>
       <option value="asset_points">Point assets</option>
       <option value="area_covariates">Area covariates</option>
     </select>

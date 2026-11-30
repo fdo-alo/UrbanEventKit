@@ -37,6 +37,16 @@ dist/
 *.egg-info/
 pip-wheel-metadata/
 
+# Local source snapshots
+/src/urbanriskkit.zip
+
+# Local city configurations and development notes
+/config/datasets.yaml
+/config/cities/*/datasets.yaml
+!/config/cities/_template/datasets.yaml
+/content.txt
+/docs/AUDIT_IMPLEMENTATION.md
+
 # Jupyter-generated state
 .ipynb_checkpoints/
 .jupyter/

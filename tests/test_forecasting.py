@@ -28,6 +28,43 @@ def toy_events():
 
 
 class ForecastTests(unittest.TestCase):
+    def test_refresh_reuses_existing_remote_snapshots_when_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cached = root / "events.csv"
+            cached.write_bytes(b"existing snapshot")
+            path = root / "datasets.yaml"
+            path.write_text(yaml.safe_dump({"city": "test", "datasets": {
+                "events": {"local_path": "events.csv", "source_url": "https://example.test/events"}},
+                "pipeline": {"forecast_refresh_remote": False}}))
+            initial = cached.stat().st_mtime_ns
+            with patch("urbanriskkit.io.requests.get") as get, \
+                 patch("urbanriskkit.refresh.manifest_valid", return_value=True), \
+                 patch("urbanriskkit.refresh.run_workflow_step") as workflow:
+                record = refresh_forecast(path)
+                get.assert_not_called()
+                self.assertEqual([call.args[0] for call in workflow.call_args_list], ["intermediate", "forecast"])
+            self.assertEqual(record["status"], "complete")
+            self.assertEqual(record["source_policy"], "reuse_existing_files")
+            self.assertFalse(record["remote_updates_checked"])
+            self.assertEqual(cached.stat().st_mtime_ns, initial)
+            self.assertEqual(cached.read_bytes(), b"existing snapshot")
+
+    def test_refresh_local_preference_still_downloads_missing_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "datasets.yaml"
+            path.write_text(yaml.safe_dump({"city": "test", "datasets": {
+                "events": {"local_path": "events.csv", "source_url": "https://example.test/events"}},
+                "pipeline": {"forecast_refresh_remote": False}}))
+            with patch("urbanriskkit.io.requests.get") as get, \
+                 patch("urbanriskkit.refresh.manifest_valid", return_value=True), \
+                 patch("urbanriskkit.refresh.run_workflow_step"):
+                get.return_value.__enter__.return_value.iter_content.return_value = [b"downloaded"]
+                refresh_forecast(path)
+                self.assertEqual(get.call_count, 1)
+            self.assertEqual((root / "events.csv").read_bytes(), b"downloaded")
+
     def test_future_inference_has_no_labels_and_training_is_mature(self):
         events = toy_events()
         boundary = gpd.GeoDataFrame(geometry=[box(0, 0, 20, 20)], crs=3857)

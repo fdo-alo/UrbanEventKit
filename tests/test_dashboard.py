@@ -7,6 +7,7 @@ from pathlib import Path
 
 import yaml
 
+from city_fixtures import write_city_fixtures
 from urbanriskkit.dashboard import create_app
 from urbanriskkit.dashboard.app import _baseline_form_options, _parse_baseline_options
 from urbanriskkit.pipeline_config import load_city_config
@@ -108,15 +109,19 @@ class DashboardTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = create_app()
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.project_root = Path(directory.name)
+        cls.config_root = write_city_fixtures(cls.project_root)
+        cls.app = create_app(project_root=cls.project_root)
         cls.app.config.update(TESTING=True)
         cls.client = cls.app.test_client()
 
     def test_city_index_and_detail_render(self) -> None:
         index = self.client.get("/")
-        detail = self.client.get("/cities/san_francisco")
+        detail = self.client.get("/cities/with_assets")
         self.assertEqual(index.status_code, 200)
-        self.assertIn(b"San Francisco", index.data)
+        self.assertIn(b"City With Assets", index.data)
         self.assertEqual(detail.status_code, 200)
         self.assertIn(b"Workflow", detail.data)
         self.assertIn(b"Copy path", detail.data)
@@ -127,20 +132,20 @@ class DashboardTests(unittest.TestCase):
 
     def test_dataset_mapper_renders_existing_column_mapping(self) -> None:
         response = self.client.get(
-            "/cities/mexico_city/datasets/water_reports_current/map"
+            "/cities/events_only/datasets/reports_current/map"
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"Assign canonical meaning", response.data)
-        self.assertIn(b"fecha_reporte", response.data)
+        self.assertIn(b"reported_at", response.data)
         self.assertIn(b'value="event_date" selected', response.data)
         self.assertIn(b"Validate preview", response.data)
 
     def test_mapping_preview_validates_existing_dataset_adapter(self) -> None:
-        config = load_city_config("config/cities/mexico_city/datasets.yaml")
-        dataset = config["datasets"]["water_reports_current"]
+        config = load_city_config(self.config_root / "events_only" / "datasets.yaml")
+        dataset = config["datasets"]["reports_current"]
         response = self.client.post(
-            "/api/cities/mexico_city/datasets/water_reports_current/preview-mapping",
+            "/api/cities/events_only/datasets/reports_current/preview-mapping",
             json={
                 "column_map": dataset["column_map"],
                 "geometry": dataset["geometry"],
@@ -268,7 +273,7 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(adapter["column_map"]["reported_at"], "event_date")
 
     def test_status_api_returns_stages_and_outputs(self) -> None:
-        response = self.client.get("/api/cities/san_francisco/status")
+        response = self.client.get("/api/cities/with_assets/status")
         payload = response.get_json()
         self.assertEqual(response.status_code, 200)
         self.assertTrue(payload["valid"])
@@ -287,7 +292,7 @@ class DashboardTests(unittest.TestCase):
         self.assertFalse(response.get_json()["ok"])
 
     def test_event_only_city_enables_configured_workflows(self) -> None:
-        detail = self.client.get("/cities/mexico_city")
+        detail = self.client.get("/cities/events_only")
 
         self.assertEqual(detail.status_code, 200)
         self.assertIn(b'value="intermediate"', detail.data)
@@ -298,7 +303,7 @@ class DashboardTests(unittest.TestCase):
         self.assertIn(b'value="1, 3"', detail.data)
         self.assertIn(b"Unavailable because this workflow is not enabled", detail.data)
         self.assertIn(b"To continue:", detail.data)
-        self.assertIn(b"Configure at least one optional asset, weather", detail.data)
+        self.assertIn(b"Configure feature_sources or weather.daily_summaries", detail.data)
         self.assertIn(
             b"Runs in event-only mode because no point asset dataset is configured.",
             detail.data,
@@ -313,13 +318,13 @@ class DashboardTests(unittest.TestCase):
     def test_unavailable_workflow_request_explains_requirements(self) -> None:
         response = self.client.post(
             "/api/jobs",
-            json={"city": "mexico_city", "steps": ["ablation"]},
+            json={"city": "events_only", "steps": ["ablation"]},
         )
 
         self.assertEqual(response.status_code, 422)
         error = response.get_json()["error"]
         self.assertIn("unavailable", error)
-        self.assertIn("optional asset, weather or auxiliary-event source", error)
+        self.assertIn("feature_sources or weather.daily_summaries", error)
 
     def test_baseline_options_are_validated(self) -> None:
         options = _parse_baseline_options(

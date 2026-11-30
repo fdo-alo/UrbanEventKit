@@ -11,7 +11,9 @@ directly, or generated dataset by dataset from the dashboard's **Add dataset**
 and **Map columns** flow. The UI always shows the proposed canonical mapping
 and a normalized preview before it saves the adapter.
 
-Start from `config/cities/_template/datasets.yaml`. A city may use different
+Copy the [tracked template](_template/datasets.yaml) or the
+[San Francisco example](../../docs/examples/san-francisco.md) into a city folder.
+Git ignores local city YAMLs. A city may use different
 source column names and file formats, but every dataset must normalize to one
 of the contracts in `config/schemas`.
 
@@ -56,9 +58,8 @@ pipeline:
 
 Event-only grids omit asset counts, densities, and event-per-asset features.
 The supervised workflow remains available and records `feature_profile` as
-`event_only`. Monthly modeling can also run without assets when its weather and
-output settings are configured. `enabled_workflows` keeps genuinely unsupported
-stages disabled in the dashboard.
+`event_only`. Monthly modeling can also run without assets or weather.
+`enabled_workflows` controls which stages the dashboard can offer.
 
 Temporal backtests are source-independent after the events dataset normalizes
 to `event_date` and point geometry. Configure their generated cutoffs and
@@ -66,16 +67,23 @@ horizons under `pipeline.temporal_baseline_backtest`; scenarios without a
 complete observed future window are skipped automatically. See the city
 template for the available fields.
 
-Optional role:
+Declare optional monthly predictors under `pipeline.feature_sources`:
 
 ```yaml
 pipeline:
-  dataset_roles:
-    auxiliary_events: <auxiliary_events_dataset_key>
+  feature_sources:
+    reports:
+      type: point_events
+      dataset: <auxiliary_events_dataset_key>
+      windows_days: [30, 90]
+      temporal_coverage:
+        action: warn
+        min_coverage: 1.0
 ```
 
 `boundary` remains a required top-level dataset and must use the `boundary`
 schema. Weather is optional and only used by experimental pipelines.
+[Source configuration and coverage policies](../../docs/source-experiments.md)
 
 Relative input and output paths are resolved against the project containing
 the `config` directory, so CLI and Python calls do not depend on the current

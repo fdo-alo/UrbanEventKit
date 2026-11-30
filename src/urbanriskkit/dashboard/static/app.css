@@ -241,3 +241,12 @@ td code { margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 10p
 }
 
 .status-stale { background: #c27b17; }
+
+.source-card { border: 1px solid var(--border); padding: 16px; margin: 12px 0; min-width: 0; }
+.source-card legend { padding: 0 6px; font-weight: 600; }
+.source-card [hidden] { display: none !important; }
+.source-card .option-grid label { display: flex; flex-direction: column; gap: 6px; }
+.source-card textarea { width: 100%; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; font: inherit; resize: vertical; }
+.source-card small { color: var(--muted); }
+.source-datasets { margin: 12px 0; }
+#source-experiment-preview details { padding: 8px 0; overflow-wrap: anywhere; }

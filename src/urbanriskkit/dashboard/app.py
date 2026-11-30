@@ -231,6 +231,39 @@ def create_app(
             inspection_error=inspection_error,
         )
 
+    @app.get("/cities/<city>/sources")
+    def source_editor(city):
+        from urbanriskkit.dashboard.sources import editor_state
+        path = _find_city_config(city, config_root)
+        if path is None:
+            abort(404)
+        config = load_city_config(path)
+        return render_template("sources.html", city=city,
+                               display_name=config.get("display_name", city), state=editor_state(config))
+
+    @app.post("/api/cities/<city>/sources/<action>")
+    def configure_sources(city, action):
+        from urbanriskkit.dashboard.sources import review_sources
+        if action not in {"preview", "save"}:
+            abort(404)
+        path = _find_city_config(city, config_root)
+        if path is None:
+            abort(404)
+        try:
+            candidate, preview = review_sources(load_city_config(path), request.get_json(silent=True))
+            _validate_mapping_draft(candidate)
+            if action == "save":
+                with job_manager.edit_configuration(path):
+                    # Preserve unrelated fields even if another editor just changed them.
+                    latest = load_city_config(path)
+                    for key in ("feature_sources", "feature_interactions", "source_ablation_strategies"):
+                        latest["pipeline"][key] = candidate["pipeline"][key]
+                    _validate_mapping_draft(latest)
+                    _write_city_config(path, latest)
+            return jsonify(ok=True, **preview, saved=action == "save")
+        except Exception as exc:
+            return jsonify(ok=False, error=str(exc)), 422
+
     @app.get("/api/cities/<city>/datasets/<dataset_name>/inspect")
     def inspect_dataset(city: str, dataset_name: str):
         try:
@@ -257,7 +290,7 @@ def create_app(
                     "error": "Dataset name must use lowercase letters, numbers, hyphens, or underscores.",
                 }
             ), 422
-        if schema_name not in {"risk_events", "asset_points", "area_covariates"}:
+        if schema_name not in {"risk_events", "auxiliary_events", "asset_points", "area_covariates"}:
             return jsonify({"ok": False, "error": "Unsupported dataset contract."}), 422
 
         config_path = _find_city_config(city, config_root)

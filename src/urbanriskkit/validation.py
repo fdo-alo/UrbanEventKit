@@ -376,6 +376,10 @@ def validate_city_config(config: dict) -> None:
     """Validate city configuration and canonical dataset roles."""
     validate_config_structure(config)
     validate_dataset_roles(config)
+    if not isinstance(config.get("pipeline", {}).get("forecast_refresh_remote", True), bool):
+        raise ValueError("forecast_refresh_remote must be true or false.")
+    from urbanriskkit.experimental.source_features import source_specs
+    source_specs(config)
 
 
 def validate_source_config(config: dict) -> None:

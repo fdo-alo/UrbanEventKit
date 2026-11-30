@@ -18,12 +18,10 @@ from urbanriskkit.dashboard import create_app
 
 
 class FreshMonthlyContractTests(unittest.TestCase):
-    def test_native_pipeline_from_empty_outputs_for_three_city_profiles(self):
-        for city in ("mexico_city", "seattle", "san_francisco"):
+    def test_native_pipeline_from_empty_outputs_for_both_feature_profiles(self):
+        for city, assets in (("events_only", False), ("with_assets", True)):
             with self.subTest(city=city), tempfile.TemporaryDirectory() as directory:
                 root=Path(directory)
-                original=load_city_config(f"config/cities/{city}/datasets.yaml")
-                assets=original["pipeline"].get("feature_profile")=="events_and_assets"
                 config_dir=root/"config/cities"/city
                 config_dir.mkdir(parents=True)
                 boundary=gpd.GeoDataFrame(geometry=[box(0,0,20,20)],crs=3857)
@@ -52,6 +50,9 @@ class FreshMonthlyContractTests(unittest.TestCase):
                          "supervised_cutoffs":["2022-12-31","2023-12-31"],"future_window_months":3,
                          "monthly_supervised_start":"2022-01-31","monthly_supervised_end":"2024-12-31",
                          "monthly_future_window_months":3,"monthly_train_end":"2023-12-31","monthly_test_year":2024}}
+                if assets:
+                    raw["pipeline"]["feature_sources"] = {
+                        "infrastructure": {"type": "point_assets", "dataset": "assets"}}
                 path=config_dir/"datasets.yaml"
                 path.write_text(yaml.safe_dump(raw),encoding="utf-8")
                 self.assertFalse((root/"outputs").exists())
@@ -66,7 +67,7 @@ class FreshMonthlyContractTests(unittest.TestCase):
                 summaries=[get_pipeline_path(config,f"monthly_temporal_holdout_{kind}_metrics_csv")
                            for kind in ("classification","regression")]
                 if assets:
-                    summaries.extend(p for p in output_paths(config,"ablation") if not p.stem.endswith("_by_cutoff"))
+                    summaries.extend(p for p in output_paths(config,"ablation") if p.suffix == ".csv" and not p.stem.endswith("_by_cutoff"))
                 for summary_path in summaries:
                     table=pd.read_csv(summary_path)
                     self.assertFalse(any(column.startswith(("top_","legacy_")) for column in table),summary_path)

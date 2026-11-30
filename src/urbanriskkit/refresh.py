@@ -47,13 +47,19 @@ def refresh_forecast(config_path):
     config = load_city_config(config_path)
     root = Path(config["_project_root"]) / "outputs" / "reports" / config.get("city", "city")
     with _refresh_lock(root / "forecast_refresh.lock"):
-        record = {"checked_at": datetime.now(timezone.utc).isoformat(), "status": "running"}
+        remote = config.get("pipeline", {}).get("forecast_refresh_remote", True)
+        if not isinstance(remote, bool):
+            raise ValueError("forecast_refresh_remote must be true or false.")
+        record = {"checked_at": datetime.now(timezone.utc).isoformat(), "status": "running",
+                  "source_policy": "check_remote" if remote else "reuse_existing_files",
+                  "remote_updates_checked": False}
         try:
             # Force source checks, but identical downloads retain their file identity.
             # Do not rewrite the download manifest on unchanged polls: descendants
             # include its identity in their provenance.
             from urbanriskkit.pipelines.core import run_download
-            run_download(config_path, overwrite=True)
+            run_download(config_path, overwrite=remote)
+            record["remote_updates_checked"] = remote
             config = load_city_config(config_path)
             if not manifest_valid(config, "download"):
                 run_workflow_step("download", config_path)

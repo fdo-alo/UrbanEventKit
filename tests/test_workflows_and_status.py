@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 
+from city_fixtures import write_city_fixtures
 from urbanriskkit.pipeline_config import get_city_config_path
 from urbanriskkit.status import inspect_city_config, list_city_configs
 from urbanriskkit.validation import validate_city_config
@@ -10,6 +12,12 @@ from urbanriskkit.workflows import resolve_workflow_steps
 
 
 class WorkflowAndStatusTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        directory = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(directory.cleanup)
+        cls.config_root = write_city_fixtures(Path(directory.name))
+
     def test_workflow_dependencies_are_ordered_once(self) -> None:
         self.assertEqual(
             resolve_workflow_steps(["grid", "baseline"]),
@@ -21,19 +29,19 @@ class WorkflowAndStatusTests(unittest.TestCase):
             resolve_workflow_steps(["not_a_step"])
 
     def test_template_directory_is_not_listed_as_a_city(self) -> None:
-        paths = list_city_configs(Path("config/cities"))
+        paths = list_city_configs(self.config_root)
         self.assertNotIn("_template", {path.parent.name for path in paths})
-        self.assertIn("san_francisco", {path.parent.name for path in paths})
+        self.assertIn("with_assets", {path.parent.name for path in paths})
 
     def test_city_status_is_json_ready(self) -> None:
-        status = inspect_city_config(get_city_config_path("san_francisco"))
+        status = inspect_city_config(get_city_config_path("with_assets", self.config_root))
         self.assertTrue(status["valid"])
-        self.assertEqual(status["city"], "san_francisco")
+        self.assertEqual(status["city"], "with_assets")
         self.assertIn("download", {stage["key"] for stage in status["stages"]})
         self.assertIsInstance(status["outputs"], list)
 
     def test_event_only_city_is_valid_and_has_expected_stages(self) -> None:
-        status = inspect_city_config(get_city_config_path("mexico_city"))
+        status = inspect_city_config(get_city_config_path("events_only", self.config_root))
 
         self.assertTrue(status["valid"])
         self.assertIsNone(status["validation_error"])
@@ -70,10 +78,10 @@ class WorkflowAndStatusTests(unittest.TestCase):
         )
         monthly = status["workflow_availability"]["monthly"]
         self.assertTrue(monthly["available"])
-        self.assertIn("Weather features will be omitted", monthly["execution_note"])
+        self.assertIn("weather omitted", monthly["execution_note"])
 
     def test_missing_requirements_disable_an_enabled_workflow(self) -> None:
-        status = inspect_city_config(get_city_config_path("san_francisco"))
+        status = inspect_city_config(get_city_config_path("with_assets", self.config_root))
 
         monthly_evaluation = status["workflow_availability"]["monthly_evaluation"]
         self.assertTrue(monthly_evaluation["available"])
@@ -83,7 +91,7 @@ class WorkflowAndStatusTests(unittest.TestCase):
     def test_event_only_config_validates_without_assets(self) -> None:
         from urbanriskkit.pipeline_config import load_city_config
 
-        config = load_city_config(get_city_config_path("mexico_city"))
+        config = load_city_config(get_city_config_path("events_only", self.config_root))
         validate_city_config(config)
 
 

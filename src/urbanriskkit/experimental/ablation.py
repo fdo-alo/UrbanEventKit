@@ -5,10 +5,6 @@ import pandas as pd
 
 from urbanriskkit.export import save_gpkg, save_csv
 from urbanriskkit.experimental.model_experiments import (
-    BASE_ML_FEATURE_COLUMNS,
-    TRASH_ML_FEATURE_COLUMNS,
-    TRASH_WEATHER_INTERACTION_COLUMNS,
-    WEATHER_ML_FEATURE_COLUMNS,
     run_monthly_temporal_holdout_classification,
     run_monthly_temporal_holdout_count_regression,
 )
@@ -20,53 +16,8 @@ from urbanriskkit.pipeline_config import (
 )
 from urbanriskkit.validation import validate_city_config
 
-ABLATION_FEATURE_SETS = {
-    "base": BASE_ML_FEATURE_COLUMNS,
-    "base_weather": BASE_ML_FEATURE_COLUMNS + WEATHER_ML_FEATURE_COLUMNS,
-    "base_trash": BASE_ML_FEATURE_COLUMNS + TRASH_ML_FEATURE_COLUMNS,
-    "base_weather_trash": (
-        BASE_ML_FEATURE_COLUMNS
-        + WEATHER_ML_FEATURE_COLUMNS
-        + TRASH_ML_FEATURE_COLUMNS
-    ),
-    "base_trash_weather_interactions": (
-        BASE_ML_FEATURE_COLUMNS
-        + TRASH_ML_FEATURE_COLUMNS
-        + WEATHER_ML_FEATURE_COLUMNS
-        + TRASH_WEATHER_INTERACTION_COLUMNS
-    ),
-}
-
-ASSET_FEATURE_COLUMNS = {"asset_count", "asset_density", "event_per_asset"}
-
-
-def available_ablation_feature_sets(table):
-    """Asset comparison changes only input columns, keeping rows/models/splits fixed."""
-    result = {}
-    seen = set()
-    for name, columns in ABLATION_FEATURE_SETS.items():
-        available = [c for c in columns if c in table]
-        signature = tuple(available)
-        if signature and signature not in seen:
-            result[name] = available
-            seen.add(signature)
-    if "asset_count" in table and table["asset_count"].notna().any():
-        events = [c for c in BASE_ML_FEATURE_COLUMNS if c in table and c not in ASSET_FEATURE_COLUMNS]
-        result["events_only"] = events
-        result["events_plus_assets"] = [c for c in BASE_ML_FEATURE_COLUMNS if c in table]
-    return result
-
-
 def run_monthly_ablation_evaluation(config_path: str | Path, options: dict | None = None) -> None:
-    """
-    Run monthly temporal holdout ablation experiments.
-
-    Compares:
-        base
-        base + weather
-        base + trash
-        base + weather + trash
-    """
+    """Evaluate dependency-aware source subsets on one fixed monthly table."""
     config = load_city_config(config_path)
     validate_city_config(config)
     pipeline_config = get_pipeline_config(config)
@@ -128,7 +79,18 @@ def run_monthly_ablation_evaluation(config_path: str | Path, options: dict | Non
     classification_cutoff_tables = []
     regression_cutoff_tables = []
 
-    for experiment_name, feature_columns in available_ablation_feature_sets(monthly_supervised).items():
+    from urbanriskkit.experimental.source_features import read_registry, ablation_sets
+    from urbanriskkit.manifests import atomic_json
+    registry = read_registry(config, monthly_supervised)
+    coverage_masked_columns = frozenset(column for column, info in registry.items() if info.get("coverage_masked"))
+    experiments = ablation_sets(registry, pipeline_config.get("source_ablation_strategies"))
+    atomic_json(output_dir / "source_ablation_plan.json", {
+        "experiments": experiments, "features": registry,
+        "train_end": train_end_date, "test_year": test_year,
+        "rows": len(monthly_supervised), "row_policy": "Same table, labels and cutoffs in every experiment",
+    })
+
+    for experiment_name, feature_columns in experiments.items():
         print(f"\nRunning monthly ablation experiment: {experiment_name}")
         print(f"Requested feature count: {len(feature_columns)}")
 
@@ -138,6 +100,7 @@ def run_monthly_ablation_evaluation(config_path: str | Path, options: dict | Non
                 train_end_date=train_end_date,
                 test_year=test_year,
                 feature_columns=feature_columns,
+                coverage_masked_columns=coverage_masked_columns,
             )
         )
 
@@ -147,6 +110,7 @@ def run_monthly_ablation_evaluation(config_path: str | Path, options: dict | Non
                 train_end_date=train_end_date,
                 test_year=test_year,
                 feature_columns=feature_columns,
+                coverage_masked_columns=coverage_masked_columns,
             )
         )
 

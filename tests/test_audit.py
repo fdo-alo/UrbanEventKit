@@ -60,7 +60,8 @@ class AuditStageOneTests(unittest.TestCase):
             apply_row_filters(frame, [{"column": "event_type", "equals": "Fire"}])
 
     def test_engine_dashboard_defaults_agree_and_explicit_wins(self):
-        config = load_city_config("config/cities/san_francisco/datasets.yaml")
+        from city_fixtures import city_config
+        config = city_config("with_assets")
         config["pipeline"] = {k:v for k,v in config["pipeline"].items() if not k.endswith(("_gpkg", "_csv", "_dir"))}
         paths = effective_artifact_paths(config)
         for key, value in paths.items():
@@ -165,12 +166,14 @@ class AuditStageThreeTests(unittest.TestCase):
         self.assertTrue(result.loc[result.method.eq("recent_frequency_1y"),"capture_delta_vs_historical"].gt(0).all())
 
     def test_asset_ablation_excludes_all_asset_predictors(self):
-        from urbanriskkit.experimental.ablation import available_ablation_feature_sets
-        table = pd.DataFrame({"event_count":[1],"event_count_1y":[1],"asset_count":[3],"asset_density":[2],"event_per_asset":[1/3]})
-        groups = available_ablation_feature_sets(table)
-        self.assertEqual(groups["events_only"], ["event_count","event_count_1y"])
-        self.assertEqual(set(groups["events_plus_assets"])-set(groups["events_only"]), {"asset_count","asset_density","event_per_asset"})
-        self.assertNotIn("events_plus_assets", available_ablation_feature_sets(table.drop(columns=["asset_count","asset_density","event_per_asset"])))
+        from urbanriskkit.experimental.source_features import ablation_sets
+        registry = {"event_count": {"sources": []}, "event_count_1y": {"sources": []},
+                    "source_inventory_count": {"sources": ["inventory"]},
+                    "source_inventory_density": {"sources": ["inventory"]}}
+        groups = ablation_sets(registry)
+        self.assertEqual(groups["target_only"], ["event_count", "event_count_1y"])
+        self.assertEqual(set(groups["add_inventory"]) - set(groups["target_only"]),
+                         {"source_inventory_count", "source_inventory_density"})
 
     def test_atomic_exports_preserve_existing_files_on_failure(self):
         from urbanriskkit.export import save_csv, save_gpkg
@@ -208,20 +211,23 @@ class AuditStageThreeTests(unittest.TestCase):
         self.assertEqual(result.event_date.iloc[0],pd.Timestamp("2023-01-31"))
         self.assertTrue(pd.isna(result.event_date.iloc[1]))
 
-    def test_three_city_contracts_and_both_feature_profiles(self):
+    def test_city_contracts_and_both_feature_profiles(self):
+        from city_fixtures import city_config
+        from urbanriskkit.modeling import build_supervised_grid_table_for_cutoff
         from urbanriskkit.validation import validate_city_config
-        for city in ("san_francisco","mexico_city","seattle"):
-            config = load_city_config(f"config/cities/{city}/datasets.yaml")
+        from shapely.geometry import box
+        for city in ("with_assets", "events_only"):
+            config = city_config(city)
             validate_city_config(config)
-            for profile in ("event_only", "events_and_assets"):
-                from urbanriskkit.modeling import build_supervised_grid_table_for_cutoff
-                from shapely.geometry import box
-                events = gpd.GeoDataFrame({"event_date":pd.to_datetime(["2023-01-01","2024-01-01"])}, geometry=[Point(1,1)]*2,crs=3857)
-                boundary = gpd.GeoDataFrame(geometry=[box(0,0,10,10)],crs=3857)
-                assets = events.iloc[:1] if profile=="events_and_assets" else None
-                grid = build_supervised_grid_table_for_cutoff(events,assets,boundary,"EPSG:3857","2023-12-31",cell_size=10,future_window_months=3)
-                self.assertEqual(grid.feature_profile.iloc[0],profile)
-                self.assertEqual(grid.future_window_end.iloc[0],pd.Timestamp("2024-03-31"))
+            profile = config["pipeline"]["feature_profile"]
+            events = gpd.GeoDataFrame({"event_date": pd.to_datetime(["2023-01-01", "2024-01-01"])},
+                                      geometry=[Point(1, 1)] * 2, crs=3857)
+            boundary = gpd.GeoDataFrame(geometry=[box(0, 0, 10, 10)], crs=3857)
+            assets = events.iloc[:1] if profile == "events_and_assets" else None
+            grid = build_supervised_grid_table_for_cutoff(events, assets, boundary, "EPSG:3857", "2023-12-31",
+                                                         cell_size=10, future_window_months=3)
+            self.assertEqual(grid.feature_profile.iloc[0], profile)
+            self.assertEqual(grid.future_window_end.iloc[0], pd.Timestamp("2024-03-31"))
 
     def test_jobs_recover_interrupted_status_and_cancel_queued(self):
         from urbanriskkit.dashboard.jobs import JobManager, PipelineJob

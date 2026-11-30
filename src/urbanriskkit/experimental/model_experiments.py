@@ -8,7 +8,6 @@ from urbanriskkit.modeling import (
     order_monthly_metric_columns,
     evaluate_classifier_predictions,
     evaluate_regression_predictions,
-    get_available_feature_columns,
     train_gradient_boosting_classifier,
     train_hist_gradient_boosting_classifier,
     train_hist_poisson_regressor,
@@ -17,70 +16,13 @@ from urbanriskkit.modeling import (
     train_random_forest_poisson_regressor,
 )
 
-BASE_ML_FEATURE_COLUMNS = [
-    "event_count",
-    "event_count_1y",
-    "event_count_3y",
-    "event_count_5y",
-    "event_density",
-    "asset_count",
-    "asset_density",
-    "event_per_asset",
-    "days_since_last_event",
-    "days_per_recent_event_1y",
-    "days_per_recent_event_3y",
-]
 
-WEATHER_ML_FEATURE_COLUMNS = [
-    "precip_mm_1d",
-    "precip_mm_3d",
-    "precip_mm_7d",
-    "precip_mm_30d",
-    "precip_mm_90d",
-    "precip_mm_365d",
-    "rain_days_7d",
-    "rain_days_30d",
-    "rain_days_90d",
-    "max_precip_mm_1d_30d",
-    "max_precip_mm_1d_90d",
-    "days_since_last_precip",
-    "days_since_last_heavy_precip",
-    "tmax_c_mean_30d",
-    "tmin_c_mean_30d",
-    "tavg_est_c_mean_30d",
-    "cutoff_month",
-    "cutoff_quarter",
-    "is_wet_season",
-    "is_dry_season",
-]
+def _monthly_predictors(data, feature_columns, coverage_masked_columns):
+    predictors = data[feature_columns].replace([np.inf, -np.inf], np.nan)
+    zero_fill = [column for column in feature_columns if column not in coverage_masked_columns]
+    predictors[zero_fill] = predictors[zero_fill].fillna(0)
+    return predictors
 
-TRASH_ML_FEATURE_COLUMNS = [
-    "trash_event_count",
-    "trash_event_count_90d",
-    "trash_event_count_1y",
-    "trash_event_count_3y",
-    "trash_event_density",
-    "trash_per_asset",
-    "days_since_last_trash_event",
-]
-
-TRASH_WEATHER_INTERACTION_COLUMNS = [
-    "trash_rain_30d_interaction",
-    "trash_rain_90d_interaction",
-    "trash_heavy_rain_interaction",
-    "trash_per_asset_rain_30d",
-    "recent_trash_rain_days_30d",
-    "log_trash_event_count_90d",
-    "log_precip_mm_30d",
-    "log_trash_rain_30d_interaction",
-]
-
-EXPERIMENTAL_ML_FEATURE_COLUMNS = (
-    BASE_ML_FEATURE_COLUMNS
-    + WEATHER_ML_FEATURE_COLUMNS
-    + TRASH_ML_FEATURE_COLUMNS
-    + TRASH_WEATHER_INTERACTION_COLUMNS
-)
 
 def split_monthly_holdout(table, train_end_date, test_year):
     """Purge training labels unavailable at the information boundary."""
@@ -126,6 +68,8 @@ def run_monthly_temporal_holdout_classification(
     target_column: str = "future_high_event_flag",
     future_count_column: str = "future_event_count",
     feature_columns: list[str] | None = None,
+    *,
+    coverage_masked_columns: frozenset[str] = frozenset(),
 ) -> tuple[gpd.GeoDataFrame, pd.DataFrame]:
     """
     Train classification models on monthly cutoffs before train_end_date
@@ -151,10 +95,8 @@ def run_monthly_temporal_holdout_classification(
         raise ValueError("Test data is empty.")
 
     if feature_columns is None:
-        feature_columns = get_available_feature_columns(
-            train_data,
-            EXPERIMENTAL_ML_FEATURE_COLUMNS,
-        )
+        from urbanriskkit.experimental.source_features import base_registry
+        feature_columns = list(base_registry(train_data))
 
     feature_columns = [
         column for column in feature_columns
@@ -170,17 +112,11 @@ def run_monthly_temporal_holdout_classification(
     print(f"Test positives: {int(test_data[target_column].sum()):,}")
     print(f"Feature columns: {feature_columns}")
 
-    X_train = train_data[feature_columns].replace(
-        [np.inf, -np.inf],
-        np.nan,
-    ).fillna(0)
+    X_train = _monthly_predictors(train_data, feature_columns, coverage_masked_columns)
 
     y_train = train_data[target_column].astype(int)
 
-    X_test = test_data[feature_columns].replace(
-        [np.inf, -np.inf],
-        np.nan,
-    ).fillna(0)
+    X_test = _monthly_predictors(test_data, feature_columns, coverage_masked_columns)
 
     y_test = test_data[target_column].astype(int)
 
@@ -269,6 +205,8 @@ def run_monthly_temporal_holdout_count_regression(
     test_year: int = 2022,
     target_count_column: str = "future_event_count",
     feature_columns: list[str] | None = None,
+    *,
+    coverage_masked_columns: frozenset[str] = frozenset(),
 ) -> tuple[gpd.GeoDataFrame, pd.DataFrame]:
     """
     Train count regression models on monthly cutoffs before train_end_date
@@ -294,10 +232,8 @@ def run_monthly_temporal_holdout_count_regression(
         raise ValueError("Test data is empty.")
 
     if feature_columns is None:
-        feature_columns = get_available_feature_columns(
-            train_data,
-            EXPERIMENTAL_ML_FEATURE_COLUMNS,
-        )
+        from urbanriskkit.experimental.source_features import base_registry
+        feature_columns = list(base_registry(train_data))
 
     feature_columns = [
         column for column in feature_columns
@@ -313,17 +249,11 @@ def run_monthly_temporal_holdout_count_regression(
     print(f"Total test future events: {test_data[target_count_column].sum():,.0f}")
     print(f"Feature columns: {feature_columns}")
 
-    X_train = train_data[feature_columns].replace(
-        [np.inf, -np.inf],
-        np.nan,
-    ).fillna(0)
+    X_train = _monthly_predictors(train_data, feature_columns, coverage_masked_columns)
 
     y_train = train_data[target_count_column].astype(float)
 
-    X_test = test_data[feature_columns].replace(
-        [np.inf, -np.inf],
-        np.nan,
-    ).fillna(0)
+    X_test = _monthly_predictors(test_data, feature_columns, coverage_masked_columns)
 
     y_test = test_data[target_count_column].astype(float)
 

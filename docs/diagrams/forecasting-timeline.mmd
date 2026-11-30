@@ -1,0 +1,16 @@
+gantt
+    title Illustrative example - one-month horizon and December 31, 2023 cutoff
+    dateFormat YYYY-MM-DD
+    axisFormat %Y-%m
+    section History known at cutoff C
+    12-month warm-up from first event :warm, 2022-01-01, 2023-01-01
+    Features for a row with cutoff T = January 31 :feat, 2022-01-01, 2023-02-01
+    Label for that row [February 1, March 1) :label, 2023-02-01, 2023-03-01
+    Last mature monthly label [December 1, January 1) :last, 2023-12-01, 2024-01-01
+    section Generation
+    C = December 31, full day included :milestone, cut, 2023-12-31, 0d
+    Inference after cutoff without future labels :milestone, inf, 2024-01-01, 0d
+    Target [January 1, February 1) :future, 2024-01-01, 2024-02-01
+    section Subsequent validation
+    Confirm source complete through January 31 inclusive :milestone, cover, 2024-02-01, 0d
+    Evaluate saved version on its unchanged grid :eval, 2024-02-01, 2024-02-08

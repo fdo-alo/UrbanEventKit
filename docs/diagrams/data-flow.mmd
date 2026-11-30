@@ -1,0 +1,39 @@
+flowchart LR
+    Remote["Remote snapshots - source_url"] --> Acquire["1. Download / preserve identity when unchanged"]
+    Local["User-provided files"] --> Raw[("data_raw - local_path")]
+    Acquire --> Raw
+    Rules[("City YAML + schemas")] -.-> Normalize
+    Raw --> Normalize["2. Filter source, map fields, normalize dates and geometry"]
+    Normalize --> Prepare["3. Clean, reproject, and validate contracts"]
+    Prepare --> QA[("preparation - exclusions, duplicates, and coverage")]
+    Prepare --> Intermediate[("intermediate.gpkg - canonical layers")]
+    Boundary["Validated polygonal boundary"] --> Grid["4. Clipped grid + counts + historical features"]
+    Intermediate --> Grid
+    Grid --> Heuristic[("risk_grid.gpkg - heuristic priority")]
+    Intermediate --> Training["5. Cell-cutoff tables with mature future labels"]
+    Boundary --> Training
+    Training --> Fit["6. Train count model"]
+    Grid --> Infer["7. Infer at observed cutoff without future labels"]
+    Fit --> Infer
+    Infer --> Saved[("forecast.gpkg + CSV + JSON + history")]
+    Intermediate --> Replay["8. Replay training at historical cutoffs"]
+    Replay --> Metrics["9. Evaluate counts and rankings"]
+    Saved --> Metrics
+    Coverage["Subsequent observations + coverage confirmation"] --> Metrics
+    Metrics --> Validation[("forecast_validation.json / CSV")]
+    Intermediate --> Monthly["Monthly features from normalized event and asset layers"]
+    Weather["Optional daily weather summaries"] --> Monthly
+    Rules -.-> Policy{"Rolling event window meets declared coverage?"}
+    Monthly --> Policy
+    Policy -- "Yes or warn" --> Counts["Keep observed count"]
+    Policy -- "Mask" --> Missing["Keep missing count through interactions"]
+    Policy -- "Error" --> Failure["Log failure before publishing"]
+    Counts --> MonthlyResults[("Monthly table, feature registry, coverage report")]
+    Missing --> MonthlyResults
+    MonthlyResults --> Experiments["Evaluate and ablate on the temporal holdout"]
+    Experiments --> MonthlyMetrics[("Monthly summary and per-cutoff metrics")]
+    Saved --> Dashboard["Dashboard: forecast map and artifact status"]
+    Validation --> Dashboard
+    QA --> Dashboard
+    MonthlyResults --> Dashboard
+    MonthlyMetrics --> Dashboard

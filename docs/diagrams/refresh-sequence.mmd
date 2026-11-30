@@ -1,0 +1,39 @@
+sequenceDiagram
+    actor U as Operator
+    participant F as Flask
+    participant M as ForecastMonitors
+    participant J as JobManager
+    participant W as worker (subprocess)
+    participant R as refresh_forecast
+    participant S as Sources / files
+    participant P as Workflows and manifests
+    U->>F: Start automatic refresh (interval >= 30 s)
+    F->>F: Check forecast_refresh availability
+    F->>M: start(city, configuration, interval)
+    F-->>U: Monitor state
+    loop Until monitor stops or server closes
+        M->>J: create_job([forecast_refresh])
+        alt City busy or conflicting paths
+            J-->>M: Error; monitor records the reason
+        else Job admitted
+            J-->>M: Queued job ID
+            J->>W: Run stage using server interpreter
+            W->>R: refresh_forecast(config)
+            R->>R: Acquire per-city OS lock
+            R->>S: run_download(overwrite=forecast_refresh_remote)
+            S-->>R: Snapshots; preserve identity when identical
+            R->>P: Record download if its manifest is invalid
+            R->>P: run_workflow_step(intermediate)
+            P->>P: Reuse or rebuild based on provenance
+            R->>P: run_workflow_step(forecast)
+            P->>P: Reuse or train and save version
+            R->>R: Save forecast_refresh.json and release lock
+            R-->>W: Result or error
+            W-->>J: Log and exit code
+            J->>J: Persist job state
+        end
+        Note over M,J: The next interval does not wait for the job to finish.
+    end
+    U->>F: Stop automatic refresh
+    F->>M: stop(city)
+    Note over U,J: A queued or active job is cancelled through Cancel job.

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Sources and ablation · {{ display_name }}{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <a class="back-link" href="{{ url_for('city_detail', city=city) }}">Back to {{ display_name }}</a>
+    <h1>Sources and ablation</h1>
+    <p>Compare the predictive contribution of independent event and point-asset sources.</p>
+  </div>
+</section>
+<form id="source-editor" data-city="{{ city }}">
+  <section class="adapter-panel">
+    <div class="section-heading"><div><h2>Additional sources</h2>
+      <p>Target history and calendar features stay fixed. Select mapped datasets; multiple datasets in one source are treated as partitions.</p>
+      <p>Upload and map missing inputs from <a href="{{ url_for('city_detail', city=city) }}">Dataset adapters</a> first. Core asset selection does not automatically add a monthly experiment source.</p>
+    </div><button type="button" class="button" id="add-feature-source">Add source</button></div>
+    <div id="feature-sources"></div>
+    <p id="no-feature-sources">No point sources selected. Target-only experiments remain available; configured weather is included as a separate source.</p>
+  </section>
+  <section class="adapter-panel">
+    <div class="section-heading"><div><h2>Interactions</h2>
+      <p>Combine two features by product or ratio. Removing a source also removes every interaction that depends on it. Zero-denominator ratios become missing values.</p>
+    </div><button type="button" class="button" id="add-feature-interaction">Add interaction</button></div>
+    <datalist id="registered-feature-names"></datalist>
+    <div id="feature-interactions"></div>
+    <p>Preview after adding sources to refresh the available feature names. Chained interactions must follow their inputs.</p>
+  </section>
+  <section class="adapter-panel">
+    <h2>Ablation strategies</h2>
+    {% for key, label in [('target_only','Target history only'), ('add_one_source','Add one source'), ('leave_one_source_out','Leave one source out'), ('all_sources','All sources')] %}
+    <label class="check-row compact-check"><input type="checkbox" data-source-strategy value="{{ key }}" {% if key in state.strategies %}checked{% endif %}><span>{{ label }}</span></label>
+    {% endfor %}
+    <p>All experiments share the same cells, targets, temporal split and estimators. Duplicate feature selections run once.</p>
+    <div class="workflow-actions">
+      <button class="button" type="button" id="preview-sources">Preview experiments</button>
+      <button class="button button-primary" type="submit">Save configuration</button>
+    </div>
+    <p>Saving updates configuration only. Return to the city workflow to build the monthly table and run ablation. Changed settings make affected results stale.</p>
+    <div id="sources-message" class="message" role="status" hidden></div>
+  </section>
+</form>
+<section class="adapter-panel" id="source-experiment-preview" hidden>
+  <h2>Experiment preview</h2>
+  <p id="source-preview-summary"></p>
+  <div id="source-preview-experiments"></div>
+</section>
+<template id="source-card-template">
+  <fieldset class="source-card">
+    <legend>Point source</legend>
+    <div class="option-grid">
+      <label>Source identifier<input data-field="id" pattern="[a-z][a-z0-9_]*" placeholder="observations_a" required></label>
+      <label>Data structure<select data-field="type"><option value="point_events">Point events</option><option value="point_assets">Point assets</option></select></label>
+      <label data-event-setting>Windows in days<input data-field="windows_days" value="30, 90, 365" placeholder="30, 90, 365"></label>
+      <label data-event-setting>Normalized event date column<input data-field="date_column" value="event_date" required></label>
+      <label>Availability date column (optional)<input data-field="available_at_column" placeholder="published_at"><small>Use a normalized column. Unknown declared dates are excluded; undeclared assets are treated as static.</small></label>
+      <label data-event-setting>Insufficient or unknown coverage<select data-field="coverage_action"><option value="warn">Keep counts and warn</option><option value="mask">Mark window counts as missing</option><option value="error">Stop the monthly build</option></select></label>
+      <label data-event-setting>Minimum coverage fraction<input data-field="coverage_minimum" type="number" min="0" max="1" step="any" value="1" required><small>Use a value greater than zero through 1. For example, 0.90 requires 90% coverage.</small></label>
+      <label data-event-setting>Reviewed coverage periods<textarea data-field="coverage_intervals" rows="3" placeholder="2024-01-01, 2024-03-31"></textarea><small>Enter one inclusive start and end date per line, separated by a comma. Leave blank for unknown coverage, or enter “none” when zero days are confirmed.</small></label>
+    </div>
+    <div class="source-datasets"></div>
+    <button type="button" class="button button-small" data-remove-source>Remove source</button>
+  </fieldset>
+</template>
+<template id="interaction-card-template">
+  <fieldset class="source-card"><legend>Feature interaction</legend>
+    <div class="option-grid">
+      <label>Feature name<input data-field="name" pattern="[a-z][a-z0-9_]*" required></label>
+      <label>Operation<select data-field="operation"><option value="product">Product</option><option value="ratio">Ratio (first / second)</option></select></label>
+      <label>First feature<input data-field="left" list="registered-feature-names" required></label>
+      <label>Second feature<input data-field="right" list="registered-feature-names" required></label>
+    </div>
+    <button type="button" class="button button-small" data-remove-interaction>Remove interaction</button>
+  </fieldset>
+</template>
+<script id="source-editor-state" type="application/json">{{ state|tojson }}</script>
+<script src="{{ url_for('static', filename='sources.js') }}" defer></script>
+{% endblock %}

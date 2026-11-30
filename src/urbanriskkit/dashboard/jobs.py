@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -52,6 +53,16 @@ class PipelineJob:
 
 
 class JobManager:
+    @contextmanager
+    def edit_configuration(self, config_path):
+        """Serialize configuration edits with job submission for this city."""
+        with self._lock:
+            target = Path(config_path).resolve()
+            if any(job.status in {"queued", "running"} and Path(job.config_path).resolve() == target
+                   for job in self._jobs.values()):
+                raise ValueError("Wait for the active city job to finish or cancel it before saving sources.")
+            yield
+
     def __init__(self, max_workers: int = 1, state_dir: str | Path | None = None) -> None:
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,

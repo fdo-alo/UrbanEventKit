@@ -47,7 +47,8 @@ def atomic_json(path, data):
 
 def manifest_path(config, step):
     root = Path(config.get("_project_root", Path.cwd()))
-    return root / "outputs" / "reports" / config.get("city", "city") / "manifests" / f"{step}.json"
+    directory = root / "outputs" / "reports" / config.get("city", "city") / "manifests"
+    return directory / f"{step}.json"
 
 
 def identity(path):
@@ -85,9 +86,9 @@ def provenance(config, step, options=None):
                     "forecast": ("forecast_horizon", "forecast_history", "forecast_max_train", "forecast_gpkg", "forecast_csv", "forecast_report"),
                     "grid": (), "baseline": ("temporal_baseline",),
                     "supervised": ("supervised", "temporal_baseline_backtest"),
-                    "monthly": ("monthly_supervised", "monthly_future", "wet_season", "auxiliary_event"),
+                    "monthly": ("monthly_supervised", "monthly_future", "wet_season", "auxiliary_event", "feature_sources", "feature_interactions"),
                     "monthly_evaluation": ("monthly_train", "monthly_test", "monthly_temporal"),
-                    "ablation": ("monthly_train", "monthly_test", "ablation")}[step]
+                    "ablation": ("monthly_train", "monthly_test", "ablation", "source_ablation")}[step]
         settings = {"pipeline": {**common, **{k: v for k, v in pipeline.items() if k.startswith(prefixes)}},
                     "roles": config.get("dataset_roles", {}), "boundary": config.get("boundary"),
                     "analysis_crs": config.get("analysis_crs")}
@@ -122,11 +123,16 @@ def output_paths(config, step):
     if step == "ablation":
         summaries = [Path(paths["ablation_output_dir"]) / f"monthly_ablation_{kind}_metrics.csv"
                      for kind in ("classification", "regression")]
-        return summaries + [metrics_by_cutoff_path(path) for path in summaries]
+        outputs = summaries + [metrics_by_cutoff_path(path) for path in summaries]
+        outputs.append(Path(paths["ablation_output_dir"]) / "source_ablation_plan.json")
+        return outputs
     outputs = [Path(paths[key]) for key in OUTPUT_KEYS[step]]
     root = Path(config.get("_project_root", Path.cwd())) / "outputs" / "reports" / config.get("city", "city")
     if step == "monthly":
-        outputs.append(root / "monthly_parameters.json")
+        from urbanriskkit.temporal import temporal_report_path
+        outputs.append(temporal_report_path(config))
+        from urbanriskkit.experimental.source_features import registry_path
+        outputs.append(registry_path(config))
     elif step == "monthly_evaluation":
         outputs.extend(metrics_by_cutoff_path(paths[f"monthly_temporal_holdout_{kind}_metrics_csv"])
                        for kind in ("classification", "regression"))

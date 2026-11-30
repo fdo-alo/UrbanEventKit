@@ -115,11 +115,11 @@ class MonthlyRankingTests(unittest.TestCase):
 
     def test_pipeline_saves_and_discovers_detail_next_to_custom_summary_paths(self):
         from urbanriskkit.experimental import pipeline_runs
-        from urbanriskkit.pipeline_config import load_city_config
+        from city_fixtures import city_config
         from urbanriskkit.manifests import output_paths
         from urbanriskkit.status import discover_artifacts
         with tempfile.TemporaryDirectory() as directory:
-            config=load_city_config("config/cities/san_francisco/datasets.yaml")
+            config=city_config("with_assets")
             config["_project_root"]=directory
             config["pipeline"].update(monthly_train_end="2023-12-31",monthly_test_year=2024,
                 monthly_temporal_holdout_classification_metrics_csv="custom/classification.csv",
@@ -127,7 +127,7 @@ class MonthlyRankingTests(unittest.TestCase):
             grid=self.grid()
             classifier=pd.DataFrame([{**monthly_evaluation_metrics(grid,"risk_score_baseline",evaluate_classifier_predictions(grid,"risk_score_baseline")),"model":"heuristic_baseline"}])
             regressor=pd.DataFrame([{**monthly_evaluation_metrics(grid,"risk_score_baseline",evaluate_regression_predictions(grid,"risk_score_baseline")),"model":"heuristic_baseline"}])
-            with patch.object(pipeline_runs,"load_city_config",return_value=config), patch.object(pipeline_runs.gpd,"read_file",return_value=grid), \
+            with patch("urbanriskkit.experimental.source_features.read_registry",return_value={"event_count":{"sources":[]}}), patch.object(pipeline_runs,"load_city_config",return_value=config), patch.object(pipeline_runs.gpd,"read_file",return_value=grid), \
                  patch.object(pipeline_runs,"run_monthly_temporal_holdout_classification",return_value=(grid,classifier)), \
                  patch.object(pipeline_runs,"run_monthly_temporal_holdout_count_regression",return_value=(grid,regressor)):
                 pipeline_runs.run_monthly_temporal_holdout_evaluation("unused.yaml")
@@ -140,11 +140,11 @@ class MonthlyRankingTests(unittest.TestCase):
 
     def test_ablation_exports_per_cutoff_results_for_each_experiment(self):
         from urbanriskkit.experimental import ablation
-        from urbanriskkit.pipeline_config import load_city_config
+        from city_fixtures import city_config
         from urbanriskkit.manifests import output_paths
         import contextlib,io
         with tempfile.TemporaryDirectory() as directory:
-            config=load_city_config("config/cities/san_francisco/datasets.yaml")
+            config=city_config("with_assets")
             config["_project_root"]=directory
             config["pipeline"].update(monthly_train_end="2023-12-31",monthly_test_year=2024)
             grid=self.grid()
@@ -159,15 +159,15 @@ class MonthlyRankingTests(unittest.TestCase):
             def regression(**kwargs):
                 return grid.copy(),pd.DataFrame([regressor])
             with patch.object(ablation,"load_city_config",return_value=config), patch.object(ablation.gpd,"read_file",return_value=grid), \
-                 patch.object(ablation,"available_ablation_feature_sets",return_value={"events_only":["event_count"],"events_plus_assets":["event_count","asset_count"]}), \
+                 patch("urbanriskkit.experimental.source_features.read_registry",return_value={"event_count":{"sources":[]},"asset_count":{"sources":["inventory"]}}), \
                  patch.object(ablation,"run_monthly_temporal_holdout_classification",side_effect=classification), \
                  patch.object(ablation,"run_monthly_temporal_holdout_count_regression",side_effect=regression), contextlib.redirect_stdout(io.StringIO()):
                 ablation.run_monthly_ablation_evaluation("unused.yaml")
             paths=output_paths(config,"ablation")
-            self.assertEqual(len(paths),4)
+            self.assertEqual(len(paths),5)
             self.assertTrue(all(path.is_file() for path in paths))
             for path in paths:
                 if path.stem.endswith("by_cutoff"):
                     detail=pd.read_csv(path)
-                    self.assertEqual(set(detail.experiment),{"events_only","events_plus_assets"})
+                    self.assertEqual(set(detail.experiment),{"target_only","add_inventory"})
                     self.assertEqual(len(detail),16)

@@ -222,9 +222,6 @@ def _workflow_availability(
 def _missing_workflow_requirements(config: dict[str, Any]) -> dict[str, list[str]]:
     pipeline = {**effective_artifact_paths(config), **config.get("pipeline", {})}
     has_weather = bool(config.get("weather", {}).get("daily_summaries"))
-    has_auxiliary_events = bool(
-        get_dataset_names(config, "auxiliary_events", required=False)
-    )
 
     def missing_keys(keys: tuple[str, ...], message: str) -> list[str]:
         return [] if all(pipeline.get(key) for key in keys) else [message]
@@ -245,10 +242,10 @@ def _missing_workflow_requirements(config: dict[str, Any]) -> dict[str, list[str
     monthly_evaluation = []
 
     ablation = list(monthly)
-    if not has_weather and not has_auxiliary_events and not get_dataset_names(config, "assets", required=False):
+    if not has_weather and not pipeline.get("feature_sources"):
         ablation.append(
-            "Configure at least one optional asset, weather or auxiliary-event source "
-            "to compare against the base event features."
+            "Configure feature_sources or weather.daily_summaries to compare "
+            "against the target-history features."
         )
     ablation += missing_keys(
         ("ablation_output_dir", "ablation_gpkg_dir"),
@@ -266,11 +263,7 @@ def _missing_workflow_requirements(config: dict[str, Any]) -> dict[str, list[str
 def _workflow_execution_notes(config: dict[str, Any]) -> dict[str, str]:
     pipeline = {**effective_artifact_paths(config), **config.get("pipeline", {})}
     asset_datasets = get_dataset_names(config, "assets", required=False)
-    auxiliary_datasets = get_dataset_names(
-        config, "auxiliary_events", required=False
-    )
     has_weather = bool(config.get("weather", {}).get("daily_summaries"))
-    has_auxiliary_events = bool(auxiliary_datasets)
     if asset_datasets:
         feature_note = (
             "Runs with event and point-asset features from the configured asset datasets."
@@ -279,18 +272,13 @@ def _workflow_execution_notes(config: dict[str, Any]) -> dict[str, str]:
         feature_note = (
             "Runs in event-only mode because no point asset dataset is configured."
         )
-    optional_notes = []
-    if not has_weather:
-        optional_notes.append(
-            "Weather features will be omitted because weather.daily_summaries "
-            "is not configured."
-        )
-    if not has_auxiliary_events:
-        optional_notes.append(
-            "Auxiliary-event features will be omitted because no auxiliary_events "
-            "dataset is configured."
-        )
-    monthly_note = " ".join([feature_note, *optional_notes])
+    independent = pipeline.get("feature_sources", {})
+    monthly_note = (
+        f"Monthly experiments include {len(independent)} registered point sources "
+        f"and weather {'configured' if has_weather else 'omitted'}. "
+        "Source membership comes from the feature registry. "
+        "Declared point-source availability is checked per cutoff."
+    )
     return {
         "forecast": feature_note + " Forecasts start after the latest observed day. Assets are treated as static; future weather is not required.",
         "supervised": feature_note,

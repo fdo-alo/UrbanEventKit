@@ -1,9 +1,32 @@
 # UrbanRiskKit
 
-UrbanRiskKit is a configurable geospatial pipeline for city risk modeling.
-San Francisco drainage/sewer 311 is one example, but the engine models generic
-spatial events with optional point assets and is configured through dataset
-paths, column maps, CRS settings, and pipeline roles in YAML.
+UrbanRiskKit is a local Python application for geospatial incident analysis. It
+turns city records into priority grids and count forecasts through a Flask
+dashboard or CLI. City YAML defines datasets, column mappings, coordinate
+systems, and optional point assets.
+
+## Getting started
+
+From the repository root, with Python 3.11 or later in an active environment:
+
+```bash
+python -m pip install -e .
+python main.py
+```
+
+Open [the local dashboard](http://127.0.0.1:5000) and choose **Create city**. A
+fresh checkout contains the city template and starts with an empty city list.
+To follow the commands below, copy the complete example to
+`config/cities/san_francisco/datasets.yaml`. The example covers DataSF adapters,
+weather, auxiliary events, point assets, interactions, and temporal coverage.
+[San Francisco configuration and setup](docs/examples/san-francisco.md)
+
+## Documentation
+
+See the [documentation index](docs/README.md) for the
+[user guide](docs/user-guide.md), [architecture and five Mermaid diagrams](docs/architecture.md),
+[methodology and validation](docs/methodology.md), [configuration reference](docs/configuration.md),
+[adding a city](docs/adding-a-city.md), and [troubleshooting](docs/troubleshooting.md).
 
 ## Current Structure
 
@@ -17,14 +40,6 @@ paths, column maps, CRS settings, and pipeline roles in YAML.
   and canonical dataset roles.
 - `config/schemas` defines normalized columns, types, nullability, and allowed
   geometry types independently from any city's source fields.
-
-## Core Pipeline
-
-From the command line:
-
-```bash
-python main.py --city san_francisco
-```
 
 ## Local Dashboard
 
@@ -93,7 +108,6 @@ pipeline:
   dataset_roles:
     events: sewer_311_events
     assets: stormwater_assets  # optional point inventory
-    auxiliary_events: trash_311_events
 ```
 
 Multiple normalized files can provide one role, which is useful for yearly
@@ -135,7 +149,7 @@ data. Runtime values can be changed in the dashboard or overridden from the
 CLI:
 
 ```bash
-python main.py --city mexico_city --steps baseline --cutoff-start 2022-12-31 --cutoff-end auto --cutoff-frequency monthly --horizons 1 3
+python main.py --city san_francisco --steps baseline --cutoff-start 2022-12-31 --cutoff-end auto --cutoff-frequency monthly --horizons 1 3
 ```
 
 ## Future forecasts and automatic refresh
@@ -143,7 +157,7 @@ python main.py --city mexico_city --steps baseline --cutoff-start 2022-12-31 --c
 Generate a prospective count forecast and cell priority ranking:
 
 ```bash
-python main.py --city mexico_city --steps forecast
+python main.py --city san_francisco --steps forecast
 ```
 
 The dashboard also exposes **Generate future forecast**. Each cell receives an
@@ -179,8 +193,8 @@ Cities with explicit `enabled_workflows` must include `forecast`.
 Check for arrivals once, or keep checking automatically while the process runs:
 
 ```bash
-python main.py --city mexico_city --refresh-forecast
-python main.py --city mexico_city --watch-forecast --poll-seconds 300
+python main.py --city san_francisco --refresh-forecast
+python main.py --city san_francisco --watch-forecast --poll-seconds 300
 ```
 
 Refresh downloads configured remote snapshots and checks local source files.
@@ -206,7 +220,7 @@ through the ordinary city jobs interface.
 Run **Validate a saved forecast** from that page or the workflow registry:
 
 ```bash
-python main.py --city mexico_city --steps forecast_validation
+python main.py --city san_francisco --steps forecast_validation
 ```
 
 Prospective scoring reads the saved GeoPackage without rebuilding its cells.
@@ -242,6 +256,13 @@ Explicit `enabled_workflows` lists should include `forecast_validation` and
 
 ## Optional Experiments
 
+The monthly workflow supports independent point-event and point-asset sources,
+availability timestamps, interactions, and source-level ablations. For rolling
+point-event counts, set a minimum coverage fraction and choose `warn`, `mask`, or
+`error` per source. The monthly report records each window assessment and the
+feature registry records the predictors affected by masking.
+[Configurable source experiments](docs/source-experiments.md)
+
 Weather/trash/monthly ML are not required for the core product flow. They live
 in `urbanriskkit.experimental.pipeline_runs` and can be run after the
 intermediate datasets exist.
@@ -249,18 +270,18 @@ intermediate datasets exist.
 From the command line:
 
 ```bash
-python main.py --city san_francisco --experiments
+python main.py --city san_francisco --steps monthly monthly_evaluation ablation
 ```
 
 ```python
 from urbanriskkit.experimental.pipeline_runs import (
-    run_build_monthly_weather_supervised_table,
+    run_build_monthly_supervised_table,
 )
 from urbanriskkit.experimental.ablation import run_monthly_ablation_evaluation
 
 config_path = "config/cities/san_francisco/datasets.yaml"
 
-run_build_monthly_weather_supervised_table(config_path)
+run_build_monthly_supervised_table(config_path)
 run_monthly_ablation_evaluation(config_path)
 ```
 
@@ -279,27 +300,28 @@ Then configure:
   `column_map`.
 - `pipeline.dataset_roles.events` for the main incident/risk event dataset.
 - Optional `pipeline.dataset_roles.assets` for point infrastructure assets.
-- Optional `pipeline.dataset_roles.auxiliary_events` for predictors such as
-  trash, calls, complaints, or maintenance events.
+- Optional `pipeline.feature_sources` for monthly predictors such as trash
+  reports, calls, complaints, or maintenance events.
 - Optional `weather.daily_summaries` if the experimental weather pipeline is
   needed.
 
 The goal is that new cities require data-adapter configuration, not new
-pipeline code. Use the dashboard to generate a reviewed adapter or edit
-`config/cities/_template/datasets.yaml` directly. CSV point
+pipeline code. Use the dashboard to generate a reviewed adapter or copy
+[`config/cities/_template/datasets.yaml`](config/cities/_template/datasets.yaml).
+Git ignores the resulting local city configurations. CSV point
 datasets can declare `geometry.type: coordinate_columns`, and source category
 values can be normalized with `value_map`.
 
 You can run a city by slug:
 
 ```bash
-python main.py --city <city_slug>
+python main.py --city <city_slug> --run-core
 ```
 
 or by passing a config path directly:
 
 ```bash
-python main.py --config config/cities/<city_slug>/datasets.yaml
+python main.py --config config/cities/<city_slug>/datasets.yaml --run-core
 ```
 
 
@@ -310,9 +332,6 @@ Use the workflow registry through the CLI or dashboard to record provenance and 
 Preparation and temporal coverage reports are written under `outputs/reports/<city>/`. Monthly output paths have city-specific defaults. Missing monthly dates can be proposed from normalized coverage and reviewed in the dashboard. Training labels must finish by `monthly_train_end`, including their complete calendar-month horizon.
 
 The heuristic score is a priority index. Classification probabilities are not assumed calibrated; regression outputs estimate future counts. Baseline CSVs now contain a `method` column for historical frequency, recent frequency and the heuristic comparison.
-
-See [the technical audit implementation report](docs/AUDIT_IMPLEMENTATION.md) for changes by priority, tests, configuration options, and historical results that should be regenerated.
-
 
 Monthly model summaries use explicit Top-K aggregation names:
 
