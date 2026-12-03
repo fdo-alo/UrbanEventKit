@@ -8,15 +8,60 @@ with a suitable polygon boundary, projected CRS, and event history.
 
 ## Install
 
-Use Python 3.11 or newer. From the source directory containing
-[pyproject.toml](pyproject.toml), run:
+UrbanEventKit requires Python 3.11 or newer.
+
+### Python library
+
+Install directly from GitHub with Git available.
+
+```console
+python -m pip install "git+https://github.com/fdo-alo/UrbanEventKit.git"
+```
+
+To install from a local source checkout, run this command in the directory
+containing [pyproject.toml](pyproject.toml).
 
 ```console
 python -m pip install .
 ```
 
-For development, use `python -m pip install -e .`. A project that uses the
-installed library can keep its configurations and data in a separate directory.
+For development, use `python -m pip install -e .`. You can keep your study area
+configurations and data in a separate workspace.
+
+### Optional runner for the CLI and web dashboard
+
+The optional runner provides a command-line interface and an interactive local
+web dashboard. Use the dashboard to check study area inputs, run workflows, and
+view forecasts. Install the runner in the same Python environment as the library.
+
+```console
+python -m pip install "git+https://github.com/fdo-alo/UrbanEventKit.git#subdirectory=runner"
+```
+
+Start the dashboard from your workspace.
+
+```console
+urbaneventkit --web
+```
+
+To point the dashboard at a different workspace and set the host and port
+explicitly, use this command.
+
+```console
+urbaneventkit --web --project-root ./workspace --host 127.0.0.1 --port 5000
+```
+
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000) in your browser. For help
+setting up your data, see [Adding a study area](docs/adding-a-city.md).
+
+Show the available CLI options with this command.
+
+```console
+urbaneventkit --help
+```
+
+You can run all core analytical workflows through the Python API with only the
+library installed.
 
 ## First analysis
 
