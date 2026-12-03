@@ -5,10 +5,11 @@ import unittest
 from pathlib import Path
 
 from city_fixtures import write_city_fixtures
-from urbanriskkit.pipeline_config import get_city_config_path
-from urbanriskkit.status import inspect_city_config, list_city_configs
-from urbanriskkit.validation import validate_city_config
-from urbanriskkit.workflows import resolve_workflow_steps
+from urbaneventkit import api
+from urbaneventkit.pipeline_config import get_city_config_path
+from urbaneventkit.status import inspect_city_config, list_city_configs
+from urbaneventkit.validation import validate_city_config
+from urbaneventkit.workflows import resolve_workflow_steps
 
 
 class WorkflowAndStatusTests(unittest.TestCase):
@@ -27,6 +28,26 @@ class WorkflowAndStatusTests(unittest.TestCase):
     def test_unknown_workflow_step_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "Unknown workflow"):
             resolve_workflow_steps(["not_a_step"])
+
+    def test_public_api_plans_and_runs_in_the_city_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            config = write_city_fixtures(workspace) / "events_only" / "datasets.yaml"
+
+            plan = api.plan_workflow(config, ["grid"])
+            self.assertEqual(plan, ["intermediate", "grid"])
+            for step in plan:
+                api.run_workflow_step(step, config)
+
+            status = api.inspect_city_config(config)
+            stages = {stage["key"]: stage for stage in status["stages"]}
+            self.assertTrue(status["valid"])
+            self.assertEqual(stages["grid"]["state"], "ready")
+            self.assertEqual(api.plan_workflow(config, ["grid"]), ["grid"])
+            manifest = workspace / "outputs/reports/events_only/manifests/grid.json"
+            modified = manifest.stat().st_mtime_ns
+            api.run_workflow_step("grid", config)
+            self.assertEqual(manifest.stat().st_mtime_ns, modified)
 
     def test_template_directory_is_not_listed_as_a_city(self) -> None:
         paths = list_city_configs(self.config_root)
@@ -89,7 +110,7 @@ class WorkflowAndStatusTests(unittest.TestCase):
         self.assertEqual(monthly_evaluation["requirements"], [])
 
     def test_event_only_config_validates_without_assets(self) -> None:
-        from urbanriskkit.pipeline_config import load_city_config
+        from urbaneventkit.pipeline_config import load_city_config
 
         config = load_city_config(get_city_config_path("events_only", self.config_root))
         validate_city_config(config)

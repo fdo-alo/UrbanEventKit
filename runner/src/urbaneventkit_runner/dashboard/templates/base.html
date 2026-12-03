@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}UrbanEventKit{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="{{ url_for('index') }}">UrbanEventKit</a>
+    <div class="artifact-actions">
+      <a class="button button-primary" href="{{ url_for('new_city') }}">Create city</a>
+      <button class="button" type="button" data-open-upload>Upload city YAML</button>
+    </div>
+  </header>
+  <main class="page-shell">
+    {% block content %}{% endblock %}
+  </main>
+
+  <dialog id="upload-dialog" class="dialog">
+    <form id="upload-form" enctype="multipart/form-data">
+      <div class="dialog-header">
+        <h2>Upload city configuration</h2>
+        <button class="icon-button" type="button" aria-label="Close" title="Close" data-close-upload>&times;</button>
+      </div>
+      <label class="field-label" for="config-file">datasets.yaml</label>
+      <input id="config-file" name="config" type="file" accept=".yaml,.yml,text/yaml" required>
+      <label class="check-row compact-check">
+        <input name="overwrite" type="checkbox" value="true">
+        <span>Replace an existing city configuration</span>
+      </label>
+      <div id="upload-errors" class="message message-error" hidden></div>
+      <div class="dialog-actions">
+        <button class="button" type="button" data-close-upload>Cancel</button>
+        <button class="button button-primary" type="submit">Validate and save</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

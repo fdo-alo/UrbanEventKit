@@ -6,7 +6,7 @@ import geopandas as gpd
 import pandas as pd
 from shapely.geometry import Point
 
-from urbanriskkit.modeling import (
+from urbaneventkit.modeling import (
     build_temporal_cutoffs,
     build_valid_backtest_scenarios,
     temporal_target_end,

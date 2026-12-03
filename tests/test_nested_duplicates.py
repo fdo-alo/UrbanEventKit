@@ -5,9 +5,9 @@ import geopandas as gpd
 import pandas as pd
 import numpy as np
 from shapely.geometry import Point
-from urbanriskkit.duplicates import row_duplicate_mask, drop_duplicate_rows
-from urbanriskkit.cleaning import normalize_dataset, apply_row_cleanup
-from urbanriskkit.temporal import audit_event_timestamps
+from urbaneventkit.duplicates import row_duplicate_mask, drop_duplicate_rows
+from urbaneventkit.cleaning import normalize_dataset, apply_row_cleanup
+from urbaneventkit.temporal import audit_event_timestamps
 
 
 class NestedDuplicateTests(unittest.TestCase):
@@ -44,7 +44,7 @@ class NestedDuplicateTests(unittest.TestCase):
             geometry=[Point(1,1)]*2,crs=3857)
 
     def config(self):
-        return {"schema":"risk_events","source_city":"test","source_dataset":"events","date_columns":["event_date"],
+        return {"schema":"events","source_city":"test","source_dataset":"events","date_columns":["event_date"],
                 "date_formats":{"event_date":"%d-%m-%Y %H:%M"},"geometry":{"type":"existing_geometry","crs":"EPSG:3857"}}
 
     def test_midnight_dedup_and_timestamp_audit_handle_nested_source_attributes(self):

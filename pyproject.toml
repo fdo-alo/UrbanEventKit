@@ -1,27 +1,31 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "urban_risk_kit"
+name = "urbaneventkit"
 version = "0.1.0"
-description = "Geospatial pipeline for urban incident risk modeling"
+description = "Spatiotemporal event analysis, modeling, and forecasting"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "pandas",
     "geopandas",
+    "numpy",
+    "pyogrio",
     "shapely",
     "pyproj",
     "scikit-learn",
     "pyyaml",
-    "matplotlib",
-    "flask",
     "requests"
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["urbaneventkit", "urbaneventkit.*"]
+namespaces = false
 
 [tool.setuptools.package-data]
-"urbanriskkit.dashboard" = ["templates/*.html", "static/*"]
-"urbanriskkit" = ["schema_definitions/*.yaml"]
+"urbaneventkit" = ["schema_definitions/*.yaml"]

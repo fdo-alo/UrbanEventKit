@@ -11,7 +11,7 @@ separate workflows.
 ## Configuration
 
 Declare every input under the existing top-level `datasets` mapping. Event
-sources use `auxiliary_events` or `risk_events`; asset sources use `asset_points`.
+sources use `auxiliary_events` or `events`; asset sources use `asset_points`.
 The normal data adapters, column mappings and geometry settings still apply.
 Additional timestamps must survive normalization: include them in the dataset's
 `date_columns` and configure `date_formats` when necessary. Names in the example
@@ -68,10 +68,16 @@ monthly import of auxiliary roles or source-specific column groups. Each source'
 `datasets` list combines partitions of that source; separate source IDs remain
 independently identifiable. The IDs `target` and `weather` are reserved.
 
-Run the normal workflows:
+Run the experimental preset through the public API:
 
-```bash
-python main.py --city <city_slug> --steps monthly monthly_evaluation ablation
+```python
+from pathlib import Path
+
+from urbaneventkit.api import WORKFLOW_PRESETS, plan_workflow, run_workflow_step
+
+config = Path("config/cities/my_area/datasets.yaml")
+for step in plan_workflow(config, WORKFLOW_PRESETS["experiments"]):
+    run_workflow_step(step, config)
 ```
 
 ## Variables and provenance
@@ -101,12 +107,10 @@ zero-fill behavior.
 ## Coverage policies for rolling event counts
 
 In YAML, set `pipeline.feature_sources.<id>.temporal_coverage` for a point-event
-source. The same settings are available under **Sources and ablation** in the
-dashboard. Each interval declares inclusive dates for which the source's
+source. Each interval declares inclusive dates for which the source's
 records are considered complete as of the analysis cutoff. Use reviewed source
 information and split intervals around known gaps. Overlaps count once. Omit
-`intervals` (leave the dashboard field blank) for unknown coverage. Use
-`intervals: []` (enter `none` in the dashboard) to declare zero covered days.
+`intervals` for unknown coverage. Use `intervals: []` to declare zero covered days.
 The first or last event, the number of days with events, and seasonal warnings
 are insufficient evidence of complete observation.
 
@@ -192,37 +196,6 @@ The ablation output directory includes `source_ablation_plan.json` with feature
 lists, provenance and evaluation dates. Monthly CSVs retain explicit metric
 aggregation names and per-cutoff details.
 
-## Dashboard workflow
-
-From a city, upload additional inputs through **Add dataset**, selecting
-**Auxiliary events** or **Point assets**, then complete their column mapping.
-Open **Sources and ablation** beside the dataset adapters to:
-
-- Add, edit or remove independently identified sources and select their datasets.
-- Choose day windows, event date columns and optional availability columns.
-- Define products or ratios using registered feature names, including chained interactions.
-- Select target-only, add-one-source, leave-one-source-out and all-source strategies.
-- Preview distinct experiments and their selected variables before saving.
-
-Preview validates bounded normalized samples and uses the same feature definitions
-and dependency selection as the monthly engine. It does not train models or
-write configuration. Saving updates only the source settings in the city YAML;
-other city settings and dataset adapters remain intact. Unknown columns, pending
-mappings, invalid source IDs, incompatible contracts and unregistered interaction
-inputs are rejected without replacing the configuration. Saving is blocked while
-a city job is queued or running. Full input validation remains part of execution.
-
-After saving, return to the city and run **Build monthly feature table**,
-**Run monthly evaluation** and/or **Run ablation**. Existing manifest checks mark
-affected artifacts stale; saving does not launch workflows or alter output files.
-
-Dashboard validation: **111 tests passed** in 76.679 seconds, including source
-preview/save/reload/removal, two independent auxiliary sources, asset selection,
-availability columns, interaction dependency closure, pending mappings, invalid
-edits without writes, auxiliary upload contracts and active-job edit rejection.
-The new JavaScript passed `node --check`; `git diff --check` passed. HTTP rendering
-and API behavior were tested through Flask's test client.
-
 ## Scope and validation
 
 This implementation reuses point-event counts, densities and recency, point-asset
@@ -237,10 +210,3 @@ manifest invalidation, and a native-estimator workflow with two
 independent auxiliary event sources and two asset inventories. All fixtures and
 reports are isolated in temporary directories; this validates integration, not
 predictive improvement on real city data.
-
-Fresh-contract validation: **107 tests passed** in 70.725 seconds with the existing
-`urban-risk-kit` environment and single-thread limits. `git diff --check` passed.
-Tests of the removed compatibility adapters and automatic archives were replaced
-with checks that only registered target/calendar predictors enter target-only
-runs. Existing development outputs were not regenerated or deleted.
-

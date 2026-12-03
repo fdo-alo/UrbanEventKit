@@ -24,7 +24,7 @@ Available features include historical and recent counts (1, 3, and 5 years), den
 
 ## Heuristic index
 
-`add_baseline_risk_score()` combines components normalized using min–max scaling within the analyzed grid. Recency and days per event use an inverse scale so higher frequency or greater temporal proximity increases priority.
+`add_baseline_priority_score()` combines components normalized using min–max scaling within the analyzed grid. Recency and days per event use an inverse scale so higher frequency or greater temporal proximity increases priority.
 
 | Component | Weight before normalization by the sum |
 | --- | --- |

@@ -10,11 +10,11 @@ import pandas as pd
 import yaml
 from shapely.geometry import box
 from threadpoolctl import threadpool_limits
-from urbanriskkit.pipeline_config import load_city_config, get_pipeline_path
-from urbanriskkit.manifests import output_paths, manifest_valid
-from urbanriskkit.workflows import run_workflow_step
-from urbanriskkit.status import inspect_city_config
-from urbanriskkit.dashboard import create_app
+from urbaneventkit.pipeline_config import load_city_config, get_pipeline_path
+from urbaneventkit.manifests import output_paths, manifest_valid
+from urbaneventkit.workflows import run_workflow_step
+from urbaneventkit.status import inspect_city_config
+from urbaneventkit_runner.dashboard import create_app
 
 
 class FreshMonthlyContractTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class FreshMonthlyContractTests(unittest.TestCase):
                                             "event_type":"test_incident","x":x,"y":y})
                 pd.DataFrame(records).to_csv(root/"events.csv",index=False)
                 geometry={"type":"coordinate_columns","longitude_column":"x","latitude_column":"y","crs":"EPSG:3857"}
-                datasets={"events":{"local_path":"events.csv","format":"csv","schema":"risk_events",
+                datasets={"events":{"local_path":"events.csv","format":"csv","schema":"events",
                           "source_city":city,"source_dataset":"test_events","date_columns":["event_date"],"geometry":geometry}}
                 roles={"events":"events"}
                 if assets:

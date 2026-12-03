@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from urbanriskkit.workflows import WORKFLOW_STEPS
+from urbaneventkit.workflows import WORKFLOW_STEPS
 
 
 def city_config(city):
@@ -13,7 +13,7 @@ def city_config(city):
     coordinates = {"type": "coordinate_columns", "longitude_column": "lon",
                    "latitude_column": "lat", "crs": "EPSG:4326"}
     datasets = {
-        name: {"local_path": f"data_raw/{city}/{name}.csv", "format": "csv", "schema": "risk_events",
+        name: {"local_path": f"data_raw/{city}/{name}.csv", "format": "csv", "schema": "events",
                "source_city": city, "source_dataset": name, "geometry": coordinates.copy(),
                "column_map": {"report_id": "event_id", "reported_at": "event_date", "kind": "event_type"},
                "date_columns": ["event_date"]}

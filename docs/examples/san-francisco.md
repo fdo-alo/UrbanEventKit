@@ -1,24 +1,27 @@
 # San Francisco drainage example
 
-This city configuration uses sewer issues from San Francisco 311 as the target,
-stormwater assets as the core point inventory, and trash-related 311 reports and
-daily station weather as inputs for the optional monthly experiments.
+This case study uses sewer issues from San Francisco 311 as target events,
+stormwater assets as the core point inventory, and trash-related 311 reports
+and daily station weather in optional monthly experiments.
 
-1. Copy the YAML block into `config/cities/san_francisco/datasets.yaml` at the
-   project root. The dashboard will list **San Francisco** the next time the
-   city index loads.
-2. Supply the daily summaries CSV at the `weather.daily_summaries.local_path`
-   shown below before running **Monthly**. The CSV is a separate local input.
-   Its field names and units must match the export. The three DataSF sources
-   in the example have URLs and can be fetched by the download workflow.
-3. Run the core, forecast, or optional monthly workflows as needed.
+Save the configuration below in `config/cities/san_francisco/datasets.yaml`
+in your workspace. For monthly experiments, provide the weather CSV at
+`weather.daily_summaries.local_path` with the configured fields and units.
+The download stage can fetch the configured DataSF snapshots. Check provider
+terms, snapshot coverage, and row limits before running an analysis.
 
-```bash
-python main.py --city san_francisco --status
-python main.py --city san_francisco --run-core
-python main.py --city san_francisco --steps forecast
-python main.py --city san_francisco --steps monthly monthly_evaluation ablation
+```python
+from pathlib import Path
+
+from urbaneventkit.api import WORKFLOW_PRESETS, plan_workflow, run_workflow_step
+
+config = Path("config/cities/san_francisco/datasets.yaml")
+for step in plan_workflow(config, (*WORKFLOW_PRESETS["core"], "forecast")):
+    run_workflow_step(step, config)
 ```
+
+To run the optional experiments, plan `WORKFLOW_PRESETS["experiments"]` with
+the same configuration after checking the weather input and historical split.
 
 The dates below reproduce a historical setup. Review snapshot dates, URL row
 limits, and training and evaluation dates for the data you use. The `warn`
@@ -85,7 +88,7 @@ datasets:
     source_url: "https://data.sfgov.org/resource/vw6y-z8j6.geojson?$limit=500000&$where=service_name='Sewer Issues'"
     local_path: data_raw/san_francisco/sewer_311_events.geojson
     format: geojson
-    schema: risk_events
+    schema: events
     geometry:
       type: existing_geometry
       crs: EPSG:4326
@@ -132,7 +135,7 @@ datasets:
       - closed_date
 
 pipeline:
-  display_name: Drainage risk
+  display_name: Drainage events
   feature_profile: events_and_assets
   dataset_roles:
     events: sewer_311_events
@@ -144,8 +147,8 @@ pipeline:
   forecast_history_months: 12
   forecast_max_train_cutoffs: 24
   intermediate_gpkg: data_intermediate/san_francisco/sf_drainage_intermediate.gpkg
-  processed_gpkg: data_processed/san_francisco/sf_drainage_risk_grid.gpkg
-  risk_grid_layer: risk_grid
+  processed_gpkg: data_processed/san_francisco/sf_drainage_event_grid.gpkg
+  event_grid_layer: event_grid
   temporal_baseline_gpkg: data_processed/san_francisco/sf_temporal_baseline_evaluation.gpkg
   temporal_baseline_layer: temporal_baseline_grid
   temporal_baseline_csv: outputs/reports/temporal_baseline_evaluation.csv

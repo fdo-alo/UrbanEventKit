@@ -6,10 +6,10 @@ import geopandas as gpd
 import pandas as pd
 from shapely.geometry import Point, box
 
-from urbanriskkit.features import add_grid_area_features, build_grid_features
-from urbanriskkit.geo_cleaning import filter_by_bounds
-from urbanriskkit.grid import build_risk_grid
-from urbanriskkit.modeling import build_supervised_grid_table_for_cutoff
+from urbaneventkit.features import add_grid_area_features, build_grid_features
+from urbaneventkit.geo_cleaning import filter_by_bounds
+from urbaneventkit.grid import build_event_grid
+from urbaneventkit.modeling import build_supervised_grid_table_for_cutoff
 
 
 class EventOnlyGridTests(unittest.TestCase):
@@ -38,7 +38,7 @@ class EventOnlyGridTests(unittest.TestCase):
         self.assertAlmostEqual(result.loc[0, "area_sq_km"], 0.25)
 
     def test_event_only_grid_omits_asset_features(self) -> None:
-        grid = build_risk_grid(
+        grid = build_event_grid(
             events=self.events,
             assets=None,
             boundary=self.boundary,
@@ -51,14 +51,14 @@ class EventOnlyGridTests(unittest.TestCase):
         self.assertNotIn("asset_count", result.columns)
         self.assertNotIn("asset_density", result.columns)
         self.assertNotIn("event_per_asset", result.columns)
-        self.assertTrue(result.risk_score_baseline.between(0, 1).all())
+        self.assertTrue(result.priority_score_baseline.between(0, 1).all())
 
     def test_boundary_cells_use_only_city_covered_area_for_density(self) -> None:
         boundary = gpd.GeoDataFrame(
             geometry=[box(0, 0, 750, 500)],
             crs="EPSG:32614",
         )
-        grid = build_risk_grid(
+        grid = build_event_grid(
             events=gpd.GeoDataFrame(
                 geometry=[Point(625, 250)],
                 crs="EPSG:32614",

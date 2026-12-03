@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 import yaml
 
-from urbanriskkit.dashboard import create_app
-from urbanriskkit.pipeline_config import load_city_config
-from urbanriskkit.experimental.source_features import feature_catalog, ablation_sets
-from urbanriskkit.dashboard.jobs import JobManager, PipelineJob
+from urbaneventkit_runner.dashboard import create_app
+from urbaneventkit.pipeline_config import load_city_config
+from urbaneventkit.experimental.source_features import feature_catalog, ablation_sets
+from urbaneventkit_runner.dashboard.jobs import JobManager, PipelineJob
 
 
 class DashboardSourceTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class DashboardSourceTests(unittest.TestCase):
         directory.mkdir(parents=True)
         geometry = {"type": "coordinate_columns", "longitude_column": "x", "latitude_column": "y", "crs": "EPSG:3857"}
         datasets = {}
-        for name, schema in (("target", "risk_events"), ("a", "auxiliary_events"), ("b", "auxiliary_events")):
+        for name, schema in (("target", "events"), ("a", "auxiliary_events"), ("b", "auxiliary_events")):
             (root / f"{name}.csv").write_text("event_id,event_date,event_type,published_at,x,y\n1,2023-01-01,example,2023-01-02,5,5\n")
             datasets[name] = {"local_path": f"{name}.csv", "format": "csv", "schema": schema,
                               "source_city": "toy", "source_dataset": name, "geometry": geometry,

@@ -1,61 +1,34 @@
 flowchart TB
-    User["Analyst / operator"]
-    Sources["External sources: remote snapshots and local files"]
-    GIS["QGIS / tabular analysis"]
-    subgraph System["UrbanRiskKit - local application"]
-        CLI["main.py - CLI"]
-        Web["dashboard/app.py - Flask + templates + JS"]
-        Editor["dashboard/sources.py - source editor and preview"]
-        Monitor["dashboard/forecast.py - ForecastMonitors"]
-        Jobs["dashboard/jobs.py - JobManager"]
-        Worker["worker.py - subprocess per stage"]
-        Config["pipeline_config.py + validation.py + schemas.py"]
-        Flows["workflows.py + status.py + manifests.py"]
-        Core["pipelines/core.py -> spatial_risk.py -> sf_drainage.py"]
-        Prep["io.py + cleaning.py + preparation.py + geo_cleaning.py"]
-        Analysis["grid.py + features.py + modeling.py"]
-        Forecast["forecasting.py + forecast_validation.py"]
-        Refresh["refresh.py - source checks and per-city lock"]
-        Exp["experimental/ - monthly analysis and ablations"]
-        Policies["experimental/coverage.py - rolling window coverage"]
-        YAML[("Local city YAML and tracked schema contracts")]
-        Data[("data_raw / data_intermediate / data_processed")]
-        Reports[("outputs/reports + forecast_history + outputs/jobs")]
-    end
-    User --> CLI
-    User --> Web
-    YAML --> Config
-    Config --> Flows
-    CLI --> Flows
-    CLI --> Refresh
-    Web --> Flows
-    Web --> Editor
-    Editor --> Config
-    Editor --> YAML
-    Web --> Jobs
-    Web --> Monitor
-    Monitor --> Jobs
-    Jobs --> Worker
-    Worker --> Flows
-    Flows --> Core
-    Flows --> Forecast
-    Flows --> Exp
-    Flows --> Refresh
+    Caller["Python scripts and notebooks"] --> API["urbaneventkit.api"]
+    API --> Config["pipeline_config, schemas, validation"]
+    Yaml[("Study area YAML and packaged YAML schemas")] --> Config
+    API --> Workflow["workflows: catalog, planning, execution"]
+    Workflow --> Status["status and manifests: readiness, reuse, provenance"]
+    Config --> Status
+    Workflow --> Core["pipelines.core and spatial_events: event_workflow"]
+    Workflow --> Forecast["forecasting and forecast_validation"]
+    Workflow --> Experiment["experimental: monthly tables, evaluation, ablation"]
+    API --> Refresh["refresh: source polling and per-area lock"]
+    Workflow --> Refresh
+    Refresh --> Workflow
     Refresh --> Core
-    Refresh --> Flows
+    Config --> Core
+    Inputs[("Local and remote data sources")] --> Prep["io, cleaning, geo_cleaning, preparation"]
     Core --> Prep
-    Sources --> Prep
-    Prep --> Data
-    Data --> Analysis
-    Core --> Analysis
-    Forecast --> Analysis
-    Exp --> Analysis
-    Exp --> Policies
-    Exp --> Reports
-    Analysis --> Data
-    Forecast --> Reports
-    Flows --> Reports
-    Jobs --> Reports
-    Data --> Web
-    Reports --> Web
-    Data --> GIS
+    Prep --> Layers[("Normalized GeoPackage layers")]
+    Prep --> QA["Schema, geometry, duplicate and coverage diagnostics"]
+    Layers --> Grid["grid and features: cells, density, recency, priority"]
+    Core --> Grid
+    Grid --> Model["modeling: labeled tables, benchmarks, estimators"]
+    Forecast --> Model
+    Experiment --> Model
+    Layers --> Experiment
+    Experiment --> Coverage["temporal and experimental.coverage: mature labels and source policies"]
+    Coverage --> Experiment
+    Grid --> Export["export and manifests: GeoPackage, CSV, JSON"]
+    Model --> Export
+    Forecast --> Export
+    Experiment --> Export
+    QA --> Export
+    Export --> Artifacts[("Processed data, reports and versioned forecasts")]
+    Artifacts --> Status

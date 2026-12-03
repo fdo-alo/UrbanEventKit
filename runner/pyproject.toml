@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "urbaneventkit-runner"
+version = "0.1.0"
+description = "CLI and local dashboard for UrbanEventKit"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+    "urbaneventkit>=0.1.0,<0.2",
+    "flask",
+    "geopandas",
+    "pandas",
+    "pyyaml",
+    "werkzeug"
+]
+
+[project.scripts]
+urbaneventkit = "urbaneventkit_runner.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"urbaneventkit_runner.dashboard" = ["templates/*.html", "static/*"]

@@ -12,12 +12,12 @@ boundary:
     crs: EPSG:4326
 
 datasets:
-  risk_assets:
-    local_path: data_raw/city_slug/risk_assets.csv
+  asset_inventory:
+    local_path: data_raw/city_slug/asset_inventory.csv
     format: csv
     schema: asset_points
     source_city: city_slug
-    source_dataset: risk_assets_source
+    source_dataset: asset_inventory_source
     geometry:
       type: coordinate_columns
       longitude_column: longitude
@@ -30,12 +30,12 @@ datasets:
       asset_type:
         source_asset_category: canonical_asset_type
 
-  risk_reports:
-    local_path: data_raw/city_slug/risk_reports.csv
+  event_reports:
+    local_path: data_raw/city_slug/event_reports.csv
     format: csv
-    schema: risk_events
+    schema: events
     source_city: city_slug
-    source_dataset: risk_reports_source
+    source_dataset: event_reports_source
     geometry:
       type: coordinate_columns
       longitude_column: longitude
@@ -52,14 +52,14 @@ datasets:
       - event_date
 
 pipeline:
-  display_name: Spatial event risk
+  display_name: Spatial event analysis
   feature_profile: events_and_assets
   dataset_roles:
-    events: risk_reports
-    assets: risk_assets
+    events: event_reports
+    assets: asset_inventory
     # A role may also concatenate normalized yearly/source partitions:
     # events:
-    #   datasets: [risk_reports_2023, risk_reports_2024]
+    #   datasets: [event_reports_2023, event_reports_2024]
     #   operation: concat
   cell_size: 500
   # Optional source-level experiments. First declare these inputs in datasets.
@@ -90,7 +90,7 @@ pipeline:
   forecast_max_train_cutoffs: 24
   event_date_column: event_date
   intermediate_gpkg: data_intermediate/city_slug/intermediate.gpkg
-  processed_gpkg: data_processed/city_slug/risk_grid.gpkg
+  processed_gpkg: data_processed/city_slug/event_grid.gpkg
   temporal_baseline_gpkg: data_processed/city_slug/temporal_baseline.gpkg
   temporal_baseline_csv: outputs/reports/city_slug/temporal_baseline.csv
   supervised_gpkg: data_processed/city_slug/supervised_grid_table.gpkg

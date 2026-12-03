@@ -1,39 +1,23 @@
 sequenceDiagram
-    actor U as Operator
-    participant F as Flask
-    participant M as ForecastMonitors
-    participant J as JobManager
-    participant W as worker (subprocess)
-    participant R as refresh_forecast
-    participant S as Sources / files
-    participant P as Workflows and manifests
-    U->>F: Start automatic refresh (interval >= 30 s)
-    F->>F: Check forecast_refresh availability
-    F->>M: start(city, configuration, interval)
-    F-->>U: Monitor state
-    loop Until monitor stops or server closes
-        M->>J: create_job([forecast_refresh])
-        alt City busy or conflicting paths
-            J-->>M: Error; monitor records the reason
-        else Job admitted
-            J-->>M: Queued job ID
-            J->>W: Run stage using server interpreter
-            W->>R: refresh_forecast(config)
-            R->>R: Acquire per-city OS lock
-            R->>S: run_download(overwrite=forecast_refresh_remote)
-            S-->>R: Snapshots; preserve identity when identical
-            R->>P: Record download if its manifest is invalid
-            R->>P: run_workflow_step(intermediate)
-            P->>P: Reuse or rebuild based on provenance
-            R->>P: run_workflow_step(forecast)
-            P->>P: Reuse or train and save version
-            R->>R: Save forecast_refresh.json and release lock
-            R-->>W: Result or error
-            W-->>J: Log and exit code
-            J->>J: Persist job state
-        end
-        Note over M,J: The next interval does not wait for the job to finish.
+    actor Caller as Python caller
+    participant Refresh as refresh_forecast
+    participant IO as Source acquisition
+    participant Workflow as run_workflow_step
+    participant Artifacts as Workspace and manifests
+    Caller->>Refresh: refresh_forecast(config_path)
+    Refresh->>Artifacts: Acquire per-area refresh lock
+    Refresh->>IO: Check configured snapshots under the refresh policy
+    IO-->>Refresh: Preserve local identity when bytes match
+    opt Download manifest is invalid
+        Refresh->>Workflow: Run download
     end
-    U->>F: Stop automatic refresh
-    F->>M: stop(city)
-    Note over U,J: A queued or active job is cancelled through Cancel job.
+    Refresh->>Workflow: Run intermediate and forecast in order
+    Workflow->>Artifacts: Reuse valid outputs or rebuild stale stages
+    alt Refresh succeeds
+        Refresh->>Artifacts: Record completed cycle and release lock
+        Refresh-->>Caller: Return report
+    else Refresh fails after lock acquisition
+        Refresh->>Artifacts: Record failure and release lock
+        Refresh-->>Caller: Propagate exception
+    end
+    Note over Caller,Refresh: watch_forecast repeats cycles and retries failed refreshes

@@ -7,13 +7,13 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 
 from city_fixtures import city_config
-from urbanriskkit.cleaning import normalize_dataset
-from urbanriskkit.pipeline_config import (
+from urbaneventkit.cleaning import normalize_dataset
+from urbaneventkit.pipeline_config import (
     get_dataset_name,
     get_dataset_names,
     load_city_config,
 )
-from urbanriskkit.validation import (
+from urbaneventkit.validation import (
     validate_city_config,
     validate_dataset,
     validate_source_config,
@@ -79,7 +79,7 @@ class SchemaNormalizationTests(unittest.TestCase):
             }
         )
         config = {
-            "schema": "risk_events",
+            "schema": "events",
             "source_city": "mexico_city",
             "source_dataset": "reports",
             "row_filters": [{"column": "clasificacion", "equals": "Drenaje"}],
@@ -102,7 +102,7 @@ class SchemaNormalizationTests(unittest.TestCase):
         normalized = normalize_dataset(source, config)
 
         self.assertEqual(normalized.event_id.tolist(), ["R-1"])
-        validate_dataset(normalized, "risk_events")
+        validate_dataset(normalized, "events")
 
     def test_event_magnitude_preserves_unit_and_creates_normalized_value(self) -> None:
         source = pd.DataFrame(
@@ -116,7 +116,7 @@ class SchemaNormalizationTests(unittest.TestCase):
             }
         )
         config = {
-            "schema": "risk_events",
+            "schema": "events",
             "source_city": "test_city",
             "source_dataset": "fires",
             "column_map": {
@@ -141,7 +141,7 @@ class SchemaNormalizationTests(unittest.TestCase):
         }
 
         normalized = normalize_dataset(source, config)
-        validate_dataset(normalized, "risk_events")
+        validate_dataset(normalized, "events")
 
         self.assertEqual(normalized.event_magnitude_unit.tolist(), ["hectares"] * 2)
         self.assertEqual(normalized.event_magnitude_normalized.tolist(), [0.0, 1.0])

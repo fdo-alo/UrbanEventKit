@@ -9,7 +9,7 @@ flowchart LR
     Prepare --> Intermediate[("intermediate.gpkg - canonical layers")]
     Boundary["Validated polygonal boundary"] --> Grid["4. Clipped grid + counts + historical features"]
     Intermediate --> Grid
-    Grid --> Heuristic[("risk_grid.gpkg - heuristic priority")]
+    Grid --> Heuristic[("event_grid.gpkg - heuristic priority")]
     Intermediate --> Training["5. Cell-cutoff tables with mature future labels"]
     Boundary --> Training
     Training --> Fit["6. Train count model"]
@@ -32,8 +32,3 @@ flowchart LR
     Missing --> MonthlyResults
     MonthlyResults --> Experiments["Evaluate and ablate on the temporal holdout"]
     Experiments --> MonthlyMetrics[("Monthly summary and per-cutoff metrics")]
-    Saved --> Dashboard["Dashboard: forecast map and artifact status"]
-    Validation --> Dashboard
-    QA --> Dashboard
-    MonthlyResults --> Dashboard
-    MonthlyMetrics --> Dashboard

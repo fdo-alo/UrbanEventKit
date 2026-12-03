@@ -13,12 +13,12 @@ import yaml
 from shapely.geometry import Point, box
 from threadpoolctl import threadpool_limits
 
-from urbanriskkit.forecasting import build_forecast
-from urbanriskkit.io import download_dataset
-from urbanriskkit.manifests import manifest_valid
-from urbanriskkit.pipeline_config import load_city_config, get_pipeline_path
-from urbanriskkit.refresh import refresh_forecast, watch_forecast
-from urbanriskkit.status import inspect_city_config
+from urbaneventkit.forecasting import build_forecast
+from urbaneventkit.io import download_dataset
+from urbaneventkit.manifests import manifest_valid
+from urbaneventkit.pipeline_config import load_city_config, get_pipeline_path
+from urbaneventkit.refresh import refresh_forecast, watch_forecast
+from urbaneventkit.status import inspect_city_config
 
 
 def toy_events():
@@ -38,9 +38,9 @@ class ForecastTests(unittest.TestCase):
                 "events": {"local_path": "events.csv", "source_url": "https://example.test/events"}},
                 "pipeline": {"forecast_refresh_remote": False}}))
             initial = cached.stat().st_mtime_ns
-            with patch("urbanriskkit.io.requests.get") as get, \
-                 patch("urbanriskkit.refresh.manifest_valid", return_value=True), \
-                 patch("urbanriskkit.refresh.run_workflow_step") as workflow:
+            with patch("urbaneventkit.io.requests.get") as get, \
+                 patch("urbaneventkit.refresh.manifest_valid", return_value=True), \
+                 patch("urbaneventkit.refresh.run_workflow_step") as workflow:
                 record = refresh_forecast(path)
                 get.assert_not_called()
                 self.assertEqual([call.args[0] for call in workflow.call_args_list], ["intermediate", "forecast"])
@@ -57,9 +57,9 @@ class ForecastTests(unittest.TestCase):
             path.write_text(yaml.safe_dump({"city": "test", "datasets": {
                 "events": {"local_path": "events.csv", "source_url": "https://example.test/events"}},
                 "pipeline": {"forecast_refresh_remote": False}}))
-            with patch("urbanriskkit.io.requests.get") as get, \
-                 patch("urbanriskkit.refresh.manifest_valid", return_value=True), \
-                 patch("urbanriskkit.refresh.run_workflow_step"):
+            with patch("urbaneventkit.io.requests.get") as get, \
+                 patch("urbaneventkit.refresh.manifest_valid", return_value=True), \
+                 patch("urbaneventkit.refresh.run_workflow_step"):
                 get.return_value.__enter__.return_value.iter_content.return_value = [b"downloaded"]
                 refresh_forecast(path)
                 self.assertEqual(get.call_count, 1)
@@ -97,7 +97,7 @@ class ForecastTests(unittest.TestCase):
             config = {"city": "test", "default_crs": "EPSG:3857", "analysis_crs": "EPSG:3857",
                       "boundary": {"local_path": "boundary.gpkg", "format": "gpkg", "layer": "boundary",
                                    "schema": "boundary", "geometry": {"type": "existing_geometry", "crs": "EPSG:3857"}},
-                      "datasets": {"events": {"local_path": "events.csv", "format": "csv", "schema": "risk_events",
+                      "datasets": {"events": {"local_path": "events.csv", "format": "csv", "schema": "events",
                                   "source_city": "test", "source_dataset": "test", "date_columns": ["event_date"],
                                   "geometry": {"type": "coordinate_columns", "longitude_column": "x", "latitude_column": "y", "crs": "EPSG:3857"}}},
                       "pipeline": {"feature_profile": "event_only", "dataset_roles": {"events": "events", "assets": None},
@@ -106,7 +106,7 @@ class ForecastTests(unittest.TestCase):
             path.write_text(yaml.safe_dump(config), encoding="utf-8")
             refresh_forecast(path)
             loaded = load_city_config(path)
-            from urbanriskkit.workflows import run_workflow_step
+            from urbaneventkit.workflows import run_workflow_step
             run_workflow_step("forecast_validation", path, options={"forecast_backtest_count": 2})
             validation = json.loads(get_pipeline_path(loaded, "forecast_validation_report").read_text())
             self.assertEqual(validation["prospective"]["status"], "pending")
@@ -116,7 +116,7 @@ class ForecastTests(unittest.TestCase):
                 self.assertEqual(replay["status"], "evaluated")
                 self.assertLessEqual(pd.Timestamp(replay["last_train_target_end"]), pd.Timestamp(replay["cutoff_date"]))
             self.assertTrue(manifest_valid(loaded, "forecast_validation"))
-            from urbanriskkit.dashboard import create_app
+            from urbaneventkit_runner.dashboard import create_app
             client = create_app(project_root=root).test_client()
             page = client.get("/cities/test/forecast")
             self.assertEqual(page.status_code, 200)
@@ -157,7 +157,7 @@ class ForecastTests(unittest.TestCase):
             self.assertEqual(archived_validation["prospective"]["status"],"evaluated")
             self.assertEqual(archived_validation["prospective"]["events_in_grid"],1)
             # A failed cycle records its cause and preserves the previous forecast.
-            with patch("urbanriskkit.pipelines.core.run_download", side_effect=RuntimeError("offline")):
+            with patch("urbaneventkit.pipelines.core.run_download", side_effect=RuntimeError("offline")):
                 with self.assertRaisesRegex(RuntimeError, "offline"):
                     refresh_forecast(path)
             self.assertEqual(updated["run_id"], json.loads(report_path.read_text())["run_id"])
@@ -168,7 +168,7 @@ class ForecastTests(unittest.TestCase):
             target = Path(directory) / "events.csv"
             target.write_bytes(b"same")
             initial = target.stat().st_mtime_ns
-            with patch("urbanriskkit.io.requests.get") as request:
+            with patch("urbaneventkit.io.requests.get") as request:
                 response = request.return_value.__enter__.return_value
                 response.iter_content.return_value = [b"same"]
                 download_dataset({"local_path": str(target), "source_url": "https://example.test/events"}, overwrite=True)
@@ -186,7 +186,7 @@ class ForecastTests(unittest.TestCase):
             if len(calls) == 1:
                 raise RuntimeError("temporary outage")
             stop.set()
-        with patch("urbanriskkit.refresh.refresh_forecast", side_effect=cycle):
+        with patch("urbaneventkit.refresh.refresh_forecast", side_effect=cycle):
             watch_forecast("config.yaml", .001, stop_event=stop)
         self.assertEqual(len(calls), 2)
         with self.assertRaises(ValueError):

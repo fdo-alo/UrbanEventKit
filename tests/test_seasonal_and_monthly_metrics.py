@@ -7,8 +7,8 @@ import numpy as np
 import pandas as pd
 import geopandas as gpd
 from shapely.geometry import Point
-from urbanriskkit.temporal import temporal_coverage
-from urbanriskkit.modeling import (evaluate_classifier_predictions, evaluate_regression_predictions,
+from urbaneventkit.temporal import temporal_coverage
+from urbaneventkit.modeling import (evaluate_classifier_predictions, evaluate_regression_predictions,
     summarize_monthly_top_k, evaluate_top_k_by_cutoff, monthly_model_ranking_report,
     evaluate_prioritization_benchmarks, monthly_evaluation_metrics)
 
@@ -56,7 +56,7 @@ class MonthlyRankingTests(unittest.TestCase):
     def grid(self):
         return gpd.GeoDataFrame({"cutoff_date":pd.to_datetime(["2024-01-31"]*10+["2024-02-29"]*10),
             "grid_id":[str(i) for i in range(10)]*2,
-            "risk_score_baseline":list(range(100,90,-1))+list(range(1,-9,-1)),
+            "priority_score_baseline":list(range(100,90,-1))+list(range(1,-9,-1)),
             "event_count":list(range(10,0,-1))*2,"event_count_1y":list(range(10,0,-1))*2,
             "future_event_count":[10,10]+[0]*8+[0,80]+[0]*8,
             "future_high_event_flag":[1,1]+[0]*8+[0,1]+[0]*8,
@@ -65,8 +65,8 @@ class MonthlyRankingTests(unittest.TestCase):
 
     def test_pooled_macro_and_weighted_capture_are_explicit_and_different(self):
         grid=self.grid()
-        pooled=evaluate_classifier_predictions(grid,"risk_score_baseline")
-        summary=summarize_monthly_top_k(grid,"risk_score_baseline",pooled)
+        pooled=evaluate_classifier_predictions(grid,"priority_score_baseline")
+        summary=summarize_monthly_top_k(grid,"priority_score_baseline",pooled)
         self.assertAlmostEqual(pooled["top_10_capture_rate"],0.2)
         self.assertAlmostEqual(summary["global_top_10_capture_rate"],0.2)
         self.assertAlmostEqual(summary["monthly_mean_top_10_capture_rate"],0.25)
@@ -77,10 +77,10 @@ class MonthlyRankingTests(unittest.TestCase):
         self.assertAlmostEqual(rate,summary["monthly_mean_top_10_capture_rate"])
 
     def test_monthly_contract_has_only_explicit_scopes_and_primary_columns_first(self):
-        from urbanriskkit.modeling import order_monthly_metric_columns
+        from urbaneventkit.modeling import order_monthly_metric_columns
         grid=self.grid()
-        pooled=evaluate_classifier_predictions(grid,"risk_score_baseline")
-        monthly=monthly_evaluation_metrics(grid,"risk_score_baseline",pooled)
+        pooled=evaluate_classifier_predictions(grid,"priority_score_baseline")
+        monthly=monthly_evaluation_metrics(grid,"priority_score_baseline",pooled)
         self.assertFalse(any(key.startswith(("top_", "legacy_", "primary_top_10")) for key in monthly))
         self.assertEqual(monthly["global_top_10_capture_rate"],pooled["top_10_capture_rate"])
         self.assertEqual(monthly["primary_top_k_scope"],"monthly_equal_weight_mean")
@@ -89,7 +89,7 @@ class MonthlyRankingTests(unittest.TestCase):
         self.assertLess(ordered.columns.get_loc("monthly_mean_top_10_capture_rate"),ordered.columns.get_loc("global_top_10_capture_rate"))
 
     def test_per_cutoff_report_preserves_budget_and_forecast_dates(self):
-        detail=evaluate_top_k_by_cutoff(self.grid(),"risk_score_baseline")
+        detail=evaluate_top_k_by_cutoff(self.grid(),"priority_score_baseline")
         self.assertEqual(len(detail),8)
         self.assertTrue(detail.loc[detail.top_fraction.eq(.1),"top_n_cells"].eq(1).all())
         self.assertEqual(set(detail.ranking_scope),{"separate_top_k_per_cutoff"})
@@ -100,24 +100,24 @@ class MonthlyRankingTests(unittest.TestCase):
         grid=self.grid()
         grid.loc[grid.cutoff_date.eq(pd.Timestamp("2024-02-29")),"future_event_count"]=0
         grid["future_high_event_flag"]=0
-        metrics=evaluate_classifier_predictions(grid,"risk_score_baseline")
+        metrics=evaluate_classifier_predictions(grid,"priority_score_baseline")
         self.assertTrue(np.isnan(metrics["roc_auc"]))
-        summary=summarize_monthly_top_k(grid,"risk_score_baseline",metrics)
+        summary=summarize_monthly_top_k(grid,"priority_score_baseline",metrics)
         self.assertEqual(summary["zero_target_cutoff_count"],1)
         self.assertAlmostEqual(summary["monthly_mean_top_10_capture_rate"],0.25)
 
     def test_each_model_has_its_own_per_cutoff_rows(self):
         grid=self.grid()
-        grid["logistic_regression_monthly_score"]=-grid.risk_score_baseline
+        grid["logistic_regression_monthly_score"]=-grid.priority_score_baseline
         report=monthly_model_ranking_report(grid,pd.DataFrame({"model":["heuristic_baseline","logistic_regression"]}))
         self.assertEqual(len(report),16)
         self.assertEqual(report.groupby("model").cutoff_date.nunique().tolist(),[2,2])
 
     def test_pipeline_saves_and_discovers_detail_next_to_custom_summary_paths(self):
-        from urbanriskkit.experimental import pipeline_runs
+        from urbaneventkit.experimental import pipeline_runs
         from city_fixtures import city_config
-        from urbanriskkit.manifests import output_paths
-        from urbanriskkit.status import discover_artifacts
+        from urbaneventkit.manifests import output_paths
+        from urbaneventkit.status import discover_artifacts
         with tempfile.TemporaryDirectory() as directory:
             config=city_config("with_assets")
             config["_project_root"]=directory
@@ -125,9 +125,9 @@ class MonthlyRankingTests(unittest.TestCase):
                 monthly_temporal_holdout_classification_metrics_csv="custom/classification.csv",
                 monthly_temporal_holdout_regression_metrics_csv="custom/regression.csv")
             grid=self.grid()
-            classifier=pd.DataFrame([{**monthly_evaluation_metrics(grid,"risk_score_baseline",evaluate_classifier_predictions(grid,"risk_score_baseline")),"model":"heuristic_baseline"}])
-            regressor=pd.DataFrame([{**monthly_evaluation_metrics(grid,"risk_score_baseline",evaluate_regression_predictions(grid,"risk_score_baseline")),"model":"heuristic_baseline"}])
-            with patch("urbanriskkit.experimental.source_features.read_registry",return_value={"event_count":{"sources":[]}}), patch.object(pipeline_runs,"load_city_config",return_value=config), patch.object(pipeline_runs.gpd,"read_file",return_value=grid), \
+            classifier=pd.DataFrame([{**monthly_evaluation_metrics(grid,"priority_score_baseline",evaluate_classifier_predictions(grid,"priority_score_baseline")),"model":"heuristic_baseline"}])
+            regressor=pd.DataFrame([{**monthly_evaluation_metrics(grid,"priority_score_baseline",evaluate_regression_predictions(grid,"priority_score_baseline")),"model":"heuristic_baseline"}])
+            with patch("urbaneventkit.experimental.source_features.read_registry",return_value={"event_count":{"sources":[]}}), patch.object(pipeline_runs,"load_city_config",return_value=config), patch.object(pipeline_runs.gpd,"read_file",return_value=grid), \
                  patch.object(pipeline_runs,"run_monthly_temporal_holdout_classification",return_value=(grid,classifier)), \
                  patch.object(pipeline_runs,"run_monthly_temporal_holdout_count_regression",return_value=(grid,regressor)):
                 pipeline_runs.run_monthly_temporal_holdout_evaluation("unused.yaml")
@@ -139,19 +139,19 @@ class MonthlyRankingTests(unittest.TestCase):
 
 
     def test_ablation_exports_per_cutoff_results_for_each_experiment(self):
-        from urbanriskkit.experimental import ablation
+        from urbaneventkit.experimental import ablation
         from city_fixtures import city_config
-        from urbanriskkit.manifests import output_paths
+        from urbaneventkit.manifests import output_paths
         import contextlib,io
         with tempfile.TemporaryDirectory() as directory:
             config=city_config("with_assets")
             config["_project_root"]=directory
             config["pipeline"].update(monthly_train_end="2023-12-31",monthly_test_year=2024)
             grid=self.grid()
-            classifier=evaluate_classifier_predictions(grid,"risk_score_baseline")
-            regressor=evaluate_regression_predictions(grid,"risk_score_baseline")
-            classifier=monthly_evaluation_metrics(grid,"risk_score_baseline",classifier)
-            regressor=monthly_evaluation_metrics(grid,"risk_score_baseline",regressor)
+            classifier=evaluate_classifier_predictions(grid,"priority_score_baseline")
+            regressor=evaluate_regression_predictions(grid,"priority_score_baseline")
+            classifier=monthly_evaluation_metrics(grid,"priority_score_baseline",classifier)
+            regressor=monthly_evaluation_metrics(grid,"priority_score_baseline",regressor)
             for metrics in (classifier,regressor):
                 metrics["model"]="heuristic_baseline"
             def classification(**kwargs):
@@ -159,7 +159,7 @@ class MonthlyRankingTests(unittest.TestCase):
             def regression(**kwargs):
                 return grid.copy(),pd.DataFrame([regressor])
             with patch.object(ablation,"load_city_config",return_value=config), patch.object(ablation.gpd,"read_file",return_value=grid), \
-                 patch("urbanriskkit.experimental.source_features.read_registry",return_value={"event_count":{"sources":[]},"asset_count":{"sources":["inventory"]}}), \
+                 patch("urbaneventkit.experimental.source_features.read_registry",return_value={"event_count":{"sources":[]},"asset_count":{"sources":["inventory"]}}), \
                  patch.object(ablation,"run_monthly_temporal_holdout_classification",side_effect=classification), \
                  patch.object(ablation,"run_monthly_temporal_holdout_count_regression",side_effect=regression), contextlib.redirect_stdout(io.StringIO()):
                 ablation.run_monthly_ablation_evaluation("unused.yaml")

@@ -8,10 +8,10 @@ from pathlib import Path
 import yaml
 
 from city_fixtures import write_city_fixtures
-from urbanriskkit.dashboard import create_app
-from urbanriskkit.dashboard.app import _baseline_form_options, _parse_baseline_options
-from urbanriskkit.pipeline_config import load_city_config
-from urbanriskkit.validation import validate_city_config
+from urbaneventkit_runner.dashboard import create_app
+from urbaneventkit_runner.dashboard.app import _baseline_form_options, _parse_baseline_options
+from urbaneventkit.pipeline_config import load_city_config
+from urbaneventkit.validation import validate_city_config
 
 
 class DashboardTests(unittest.TestCase):
@@ -186,7 +186,7 @@ class DashboardTests(unittest.TestCase):
                             "existing_events": {
                                 "local_path": "data_raw/test_city/existing.csv",
                                 "format": "csv",
-                                "schema": "risk_events",
+                                "schema": "events",
                                 "source_city": "test_city",
                                 "source_dataset": "existing_events",
                                 "geometry": {
@@ -221,7 +221,7 @@ class DashboardTests(unittest.TestCase):
                 "/api/cities/test_city/datasets/upload",
                 data={
                     "dataset_name": "fire_incidents",
-                    "schema": "risk_events",
+                    "schema": "events",
                     "dataset": (
                         io.BytesIO(b"incident_id,reported_at,kind,lon,lat\nF-1,2024-01-01,fire,-99.1,19.4\n"),
                         "incidents.csv",
@@ -239,7 +239,7 @@ class DashboardTests(unittest.TestCase):
             saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))
             adapter = saved["datasets"]["fire_incidents"]
             self.assertEqual(adapter["mapping_status"], "pending")
-            self.assertEqual(adapter["schema"], "risk_events")
+            self.assertEqual(adapter["schema"], "events")
             self.assertTrue(
                 (project_root / adapter["local_path"]).is_file()
             )

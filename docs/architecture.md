@@ -1,117 +1,63 @@
-# Architecture and developer guide
+# UrbanEventKit architecture
 
-UrbanRiskKit is a local Python application with a CLI and a Flask dashboard. Both use the same workflow, status, and provenance services. YAML, GeoPackages, CSVs, and JSON reports provide local storage.
+## Public API and orchestration
 
-## Components: C4 approach
+| Area | Public Python entry points |
+| --- | --- |
+| Workspace and contracts | `get_city_config_path`, `load_city_config`, `list_city_configs`, `load_schema`, `validate_city_config`, `validate_source_config`, `validate_dataset`, `normalize_dataset` |
+| Inspection and outputs | `inspect_city_config`, `inspect_cities`, `get_pipeline_path`, `output_paths`, `manifest_valid`, `selected_forecast_path`, `validate_managed_paths` |
+| Workflows | `workflow_catalog`, `resolve_workflow_steps`, `plan_workflow`, `run_workflow_step`, `run_core_pipeline`, `WORKFLOW_PRESETS` |
+| Experiments | `source_specs`, `feature_catalog`, `ablation_sets`, `STRATEGIES`, `MONTHLY_KEYS` |
+| Forecast refresh | `refresh_forecast`, `watch_forecast` |
 
-The dashboard source editor previews and saves monthly experiment settings in the
-local city YAML. `experimental/source_features.py` builds variables by cutoff and
-registers their dependencies. `experimental/coverage.py` assesses declared
-coverage against each rolling event window. `experimental/pipeline_runs.py`
-publishes the monthly table, feature registry, and coverage report. Evaluation and
-ablation read that registry to select predictors and preserve coverage masks.
-[Source experiment configuration](source-experiments.md)
+Import these functions from `urbaneventkit.api`. The module also exposes
+`resolve_local_path`, `positive_integer`, and `atomic_json` for consumers that
+prepare workspace files. The [user guide](user-guide.md) shows typical calls.
 
-The diagram applies the C4 separation of people, external systems, application, and components using Mermaid `flowchart` notation. It does not depict every function or serve as a UML class diagram. Arrows represent invocation or information movement, depending on their endpoints.
+## Components
 
-<!-- diagram: architecture.mmd -->
+The distribution packages the Python library and canonical YAML contracts. A caller supplies its study area configuration and inputs in a separate workspace.
 
 ```mermaid
 flowchart TB
-    User["Analyst / operator"]
-    Sources["External sources: remote snapshots and local files"]
-    GIS["QGIS / tabular analysis"]
-    subgraph System["UrbanRiskKit - local application"]
-        CLI["main.py - CLI"]
-        Web["dashboard/app.py - Flask + templates + JS"]
-        Editor["dashboard/sources.py - source editor and preview"]
-        Monitor["dashboard/forecast.py - ForecastMonitors"]
-        Jobs["dashboard/jobs.py - JobManager"]
-        Worker["worker.py - subprocess per stage"]
-        Config["pipeline_config.py + validation.py + schemas.py"]
-        Flows["workflows.py + status.py + manifests.py"]
-        Core["pipelines/core.py -> spatial_risk.py -> sf_drainage.py"]
-        Prep["io.py + cleaning.py + preparation.py + geo_cleaning.py"]
-        Analysis["grid.py + features.py + modeling.py"]
-        Forecast["forecasting.py + forecast_validation.py"]
-        Refresh["refresh.py - source checks and per-city lock"]
-        Exp["experimental/ - monthly analysis and ablations"]
-        Policies["experimental/coverage.py - rolling window coverage"]
-        YAML[("Local city YAML and tracked schema contracts")]
-        Data[("data_raw / data_intermediate / data_processed")]
-        Reports[("outputs/reports + forecast_history + outputs/jobs")]
-    end
-    User --> CLI
-    User --> Web
-    YAML --> Config
-    Config --> Flows
-    CLI --> Flows
-    CLI --> Refresh
-    Web --> Flows
-    Web --> Editor
-    Editor --> Config
-    Editor --> YAML
-    Web --> Jobs
-    Web --> Monitor
-    Monitor --> Jobs
-    Jobs --> Worker
-    Worker --> Flows
-    Flows --> Core
-    Flows --> Forecast
-    Flows --> Exp
-    Flows --> Refresh
+    Caller["Python scripts and notebooks"] --> API["urbaneventkit.api"]
+    API --> Config["pipeline_config, schemas, validation"]
+    Yaml[("Study area YAML and packaged YAML schemas")] --> Config
+    API --> Workflow["workflows: catalog, planning, execution"]
+    Workflow --> Status["status and manifests: readiness, reuse, provenance"]
+    Config --> Status
+    Workflow --> Core["pipelines.core and spatial_events: event_workflow"]
+    Workflow --> Forecast["forecasting and forecast_validation"]
+    Workflow --> Experiment["experimental: monthly tables, evaluation, ablation"]
+    API --> Refresh["refresh: source polling and per-area lock"]
+    Workflow --> Refresh
+    Refresh --> Workflow
     Refresh --> Core
-    Refresh --> Flows
+    Config --> Core
+    Inputs[("Local and remote data sources")] --> Prep["io, cleaning, geo_cleaning, preparation"]
     Core --> Prep
-    Sources --> Prep
-    Prep --> Data
-    Data --> Analysis
-    Core --> Analysis
-    Forecast --> Analysis
-    Exp --> Analysis
-    Exp --> Policies
-    Exp --> Reports
-    Analysis --> Data
-    Forecast --> Reports
-    Flows --> Reports
-    Jobs --> Reports
-    Data --> Web
-    Reports --> Web
-    Data --> GIS
+    Prep --> Layers[("Normalized GeoPackage layers")]
+    Prep --> QA["Schema, geometry, duplicate and coverage diagnostics"]
+    Layers --> Grid["grid and features: cells, density, recency, priority"]
+    Core --> Grid
+    Grid --> Model["modeling: labeled tables, benchmarks, estimators"]
+    Forecast --> Model
+    Experiment --> Model
+    Layers --> Experiment
+    Experiment --> Coverage["temporal and experimental.coverage: mature labels and source policies"]
+    Coverage --> Experiment
+    Grid --> Export["export and manifests: GeoPackage, CSV, JSON"]
+    Model --> Export
+    Forecast --> Export
+    Experiment --> Export
+    QA --> Export
+    Export --> Artifacts[("Processed data, reports and versioned forecasts")]
+    Artifacts --> Status
 ```
 
-## Responsibilities and entry points
+## Data flow
 
-| Location | Responsibility |
-| --- | --- |
-| `main.py` | Select dashboard, status, explicit execution, experiments, or watcher |
-| `dashboard/app.py`, `templates/`, `static/` | HTTP routes, city forms, mappings, jobs, and views |
-| `dashboard/mapping.py` | Inspect and preview source adapters |
-| `dashboard/sources.py` | Review monthly source settings, coverage policies, and experiment combinations |
-| `dashboard/jobs.py` | `PipelineJob`, thread queue, subprocess supervision, and cancellation |
-| `dashboard/forecast.py` | Read reports, generate offline SVG, and manage `ForecastMonitors` |
-| `worker.py` | Execute a stage in a separate process and return its log |
-| `workflows.py` | `WORKFLOW_STEPS` registry, dependencies, planning, and execution with manifests |
-| `status.py` | Inspect files/layers and evaluate availability per workflow |
-| `pipeline_config.py` | Resolve project root, dataset roles, layers, and effective paths |
-| `validation.py`, `schemas.py`, `schema_definitions/` | Validate configuration and canonical contracts |
-| `pipelines/core.py`, `pipelines/spatial_risk.py` | Core API; reexport the historical implementation |
-| `pipelines/sf_drainage.py` | Current core implementation, reused across cities |
-| `io.py`, `cleaning.py`, `preparation.py`, `geo_cleaning.py` | Acquisition, adaptation, quality, reprojection, and reporting |
-| `grid.py`, `features.py`, `temporal.py`, `date_boundaries.py` | Grid, historical features, observed-date diagnostics, and temporal boundaries |
-| `modeling.py` | Supervised tables, models, targets, and metrics |
-| `forecasting.py`, `forecast_validation.py`, `refresh.py` | Forecasting, version evaluation, and refresh |
-| `experimental/source_features.py`, `experimental/coverage.py` | Source availability, rolling count coverage policies, and feature dependencies |
-| `experimental/pipeline_runs.py`, `experimental/model_experiments.py`, `experimental/ablation.py` | Monthly publication, holdout modeling, and source comparisons |
-| `manifests.py`, `export.py` | Provenance, output checks, and file publication |
-
-The reexport chain leads to `sf_drainage.py`, the shared core implementation. A clean checkout tracks `config/cities/_template/datasets.yaml` as its only city dataset YAML. The application discovers local city configurations created from the dashboard, the template, or the documented example. [San Francisco configuration](examples/san-francisco.md)
-
-## Data flow: logical DFD
-
-Cylinders represent stores or file groups. The experimental flow is optional. The polygonal boundary is loaded and validated to build the grid; it is not represented as an event layer in the intermediate GeoPackage. The diagram groups logical operations rather than every adapter's cleanup details.
-
-<!-- diagram: data-flow.mmd -->
+Source adapters filter and map original fields, normalize dates and geometries, and validate canonical contracts. The grid and modeling stages use normalized layers and the configured boundary. The monthly branch adds optional sources, weather, interaction features, and holdout evaluation.
 
 ```mermaid
 flowchart LR
@@ -125,7 +71,7 @@ flowchart LR
     Prepare --> Intermediate[("intermediate.gpkg - canonical layers")]
     Boundary["Validated polygonal boundary"] --> Grid["4. Clipped grid + counts + historical features"]
     Intermediate --> Grid
-    Grid --> Heuristic[("risk_grid.gpkg - heuristic priority")]
+    Grid --> Heuristic[("event_grid.gpkg - heuristic priority")]
     Intermediate --> Training["5. Cell-cutoff tables with mature future labels"]
     Boundary --> Training
     Training --> Fit["6. Train count model"]
@@ -148,118 +94,64 @@ flowchart LR
     Missing --> MonthlyResults
     MonthlyResults --> Experiments["Evaluate and ablate on the temporal holdout"]
     Experiments --> MonthlyMetrics[("Monthly summary and per-cutoff metrics")]
-    Saved --> Dashboard["Dashboard: forecast map and artifact status"]
-    Validation --> Dashboard
-    QA --> Dashboard
-    MonthlyResults --> Dashboard
-    MonthlyMetrics --> Dashboard
 ```
 
-Sources are retained at their `local_path` locations. Preparation produces canonical layers per dataset in the intermediate GeoPackage and JSON reports, including report versions. Composed roles concatenate compatible layers after normalization. Forecasting publishes GeoPackage, CSV, and metadata, and preserves a version for later evaluation.
+## Execution
 
-The monthly branch uses the same normalized layers. It filters source records by cutoff and declared availability, then checks each rolling count against reviewed coverage intervals. `warn` keeps the count, `mask` preserves missing values through interactions, and `error` stops before publishing new monthly outputs. The monthly table keeps its original values while downstream estimators impute eligible predictors using the training split. The `source_window_coverage` report in `monthly_parameters.json` lists the evidence and decision for each source, cutoff, and window.
-
-## Execution activities
-
-The diagram shows the common validation, planning, reuse, and execution path. In the dashboard, jobs run through `JobManager`; in the CLI, the plan is traversed directly. HTTP availability checks apply before a job is admitted; the CLI also validates through its corresponding runners, without being a literal replica of the HTTP layer.
-
-<!-- diagram: workflow.mmd -->
+The standard workflow keys are `download`, `intermediate`, `grid`, `baseline`, `supervised`, `monthly`, `monthly_evaluation`, `ablation`, `forecast`, `forecast_validation`, and `forecast_refresh`. Dependencies, requirements, and experimental flags are defined by the workflow registry and status checks.
 
 ```mermaid
 flowchart TD
-    Start(["Start: operator selects city and action"]) --> Config["Load YAML and check requirements"]
-    Config --> Valid{"Configuration and mappings complete for the action?"}
-    Valid -- No --> Fix["Show requirements; correct and save"]
-    Fix --> Config
-    Valid -- Yes --> Action{"Which action was requested?"}
-    Action -- Status --> Inspect["Inspect files, layers, and manifests"]
-    Inspect --> End(["End"])
-    Action -- Workflow --> Plan["Plan stages and dependencies that are not ready"]
-    Action -- Refresh --> Check["Lock city refresh and check sources"]
-    Check --> RefreshPlan["Check download, intermediate, and forecast"]
-    RefreshPlan --> Next
-    Plan --> Next["Take next stage"]
-    Next --> Current{"Current manifest and not forced?"}
-    Current -- Yes --> Reuse["Reuse output"]
-    Current -- No --> Run["Run stage and check expected outputs"]
-    Run --> Success{"Completed successfully?"}
-    Run -.-> Strict["Monthly strict coverage can stop publication"]
-    Strict -.-> Fail
-    Success -- No --> Fail["Record failure and log; correct before retrying"]
-    Fail --> End
-    Success -- Yes --> Save["Record provenance and artifacts"]
-    Save --> More{"More stages remaining?"}
+    Start["Caller passes a study area YAML"] --> Inspect["Inspect configured sources, artifacts and workflow availability"]
+    Inspect --> Requested{"Run selected stages?"}
+    Requested -- No --> Result["Return status"]
+    Requested -- Yes --> Plan["plan_workflow orders dependencies and omits ready dependencies"]
+    Plan --> Next["Call run_workflow_step for the next stage"]
+    Next --> Current{"Manifest current and no overwrite?"}
+    Current -- Yes --> Reuse["Reuse published output"]
+    Current -- No --> Run["Record running state and execute the workflow"]
+    Run --> Success{"Stage completes and required outputs exist?"}
+    Success -- No --> Fail["Record failure and propagate exception"]
+    Success -- Yes --> Save["Record completed manifest and artifact identities"]
+    Save --> More{"Another planned stage?"}
     Reuse --> More
     More -- Yes --> Next
-    More -- No --> Results["Review quality, dates, and results"]
-    Results --> End
+    More -- No --> Final["Review reports and artifacts"]
 ```
 
-Dependencies declared in `WORKFLOW_STEPS`:
+## Forecast refresh
 
-| Stage | Direct dependency |
-| --- | --- |
-| `download` | None |
-| `intermediate` | `download` |
-| `grid`, `baseline`, `supervised`, `monthly`, `forecast`, `forecast_validation` | `intermediate` |
-| `monthly_evaluation`, `ablation` | `monthly` |
-| `forecast_refresh` | None declared; internally checks download, preparation, and forecasting |
-
-`forecast_validation` reads a previously published or archived forecast even though it does not declare `forecast` as a dependency: this lets it validate a preserved prediction without replacing it. The plan includes requested stages and only dependencies that are not ready; the executor checks currency again before working. Forcing a selection does not automatically make all its ready dependencies selected stages.
-
-## Monitor sequence
-
-<!-- diagram: refresh-sequence.mmd -->
+The refresh API holds an operating system lock for the study area. It checks remote sources or reuses local files according to configuration, then runs preparation and forecasting through managed stages. The polling loop runs in the caller's process.
 
 ```mermaid
 sequenceDiagram
-    actor U as Operator
-    participant F as Flask
-    participant M as ForecastMonitors
-    participant J as JobManager
-    participant W as worker (subprocess)
-    participant R as refresh_forecast
-    participant S as Sources / files
-    participant P as Workflows and manifests
-    U->>F: Start automatic refresh (interval >= 30 s)
-    F->>F: Check forecast_refresh availability
-    F->>M: start(city, configuration, interval)
-    F-->>U: Monitor state
-    loop Until monitor stops or server closes
-        M->>J: create_job([forecast_refresh])
-        alt City busy or conflicting paths
-            J-->>M: Error; monitor records the reason
-        else Job admitted
-            J-->>M: Queued job ID
-            J->>W: Run stage using server interpreter
-            W->>R: refresh_forecast(config)
-            R->>R: Acquire per-city OS lock
-            R->>S: run_download(overwrite=forecast_refresh_remote)
-            S-->>R: Snapshots; preserve identity when identical
-            R->>P: Record download if its manifest is invalid
-            R->>P: run_workflow_step(intermediate)
-            P->>P: Reuse or rebuild based on provenance
-            R->>P: run_workflow_step(forecast)
-            P->>P: Reuse or train and save version
-            R->>R: Save forecast_refresh.json and release lock
-            R-->>W: Result or error
-            W-->>J: Log and exit code
-            J->>J: Persist job state
-        end
-        Note over M,J: The next interval does not wait for the job to finish.
+    actor Caller as Python caller
+    participant Refresh as refresh_forecast
+    participant IO as Source acquisition
+    participant Workflow as run_workflow_step
+    participant Artifacts as Workspace and manifests
+    Caller->>Refresh: refresh_forecast(config_path)
+    Refresh->>Artifacts: Acquire per-area refresh lock
+    Refresh->>IO: Check configured snapshots under the refresh policy
+    IO-->>Refresh: Preserve local identity when bytes match
+    opt Download manifest is invalid
+        Refresh->>Workflow: Run download
     end
-    U->>F: Stop automatic refresh
-    F->>M: stop(city)
-    Note over U,J: A queued or active job is cancelled through Cancel job.
+    Refresh->>Workflow: Run intermediate and forecast in order
+    Workflow->>Artifacts: Reuse valid outputs or rebuild stale stages
+    alt Refresh succeeds
+        Refresh->>Artifacts: Record completed cycle and release lock
+        Refresh-->>Caller: Return report
+    else Refresh fails after lock acquisition
+        Refresh->>Artifacts: Record failure and release lock
+        Refresh-->>Caller: Propagate exception
+    end
+    Note over Caller,Refresh: watch_forecast repeats cycles and retries failed refreshes
 ```
 
-`create_app()` configures two queue workers. Each stage runs in a subprocess using the server's interpreter. `JobManager` rejects simultaneous jobs for the same city and shared outputs among active jobs in its instance; `refresh.py` adds an operating system lock for refresh cycles of the same city. The CLI watcher calls refresh directly and waits between cycles, whereas the dashboard monitor requests jobs at intervals and may find the city occupied.
+## Forecast timing
 
-Jobs are persisted in `outputs/jobs/`; after restart, previously queued or running jobs become `interrupted`. Monitors are held in memory and are not automatically reactivated on restart. Stopping the monitor does not cancel an admitted job.
-
-## Training and forecasting timeline
-
-<!-- diagram: forecasting-timeline.mmd -->
+The dates illustrate a mature training label and subsequent forecast validation. Day-level cutoffs include the entire cutoff day, and target windows use an exclusive upper bound.
 
 ```mermaid
 gantt
@@ -280,32 +172,37 @@ gantt
     Evaluate saved version on its unchanged grid :eval, 2024-02-01, 2024-02-08
 ```
 
-The example fixes the information cutoff at December 31, 2023. A training row with a January 31, 2023 cutoff has historical features and a February target; the last admissible row at the December cutoff has a December target. The January 2024 target belongs to the forecast and is not yet used for training. Validation dates and duration are illustrative: evaluation can occur whenever the source confirms coverage, even much later.
+## Validation, export, and reproducibility
 
-The mid-month case is also implemented: target dates are calculated with `temporal_target_end()` and `cutoff_end_exclusive()`. Do not replace them with calendar months when interpreting results. See [methodology](methodology.md) and [calendar boundary tests](../tests/test_calendar_boundaries.py).
+- Preparation records exclusions, invalid dates and geometries, duplicate
+  reports, and temporal diagnostics. The normalized layers are exported to an
+  intermediate GeoPackage.
+- Grid construction clips a regular grid to the boundary. Counts, densities,
+  recency, and optional point-asset features feed heuristic rankings and
+  temporal modeling. QA reports describe cell and feature distributions.
+- Modeling builds labeled cell-cutoff tables and rolling temporal benchmarks.
+  The production forecaster fits a count model on mature labels. Historical
+  replay retrains on data available at each cutoff, and prospective validation
+  scores a saved forecast against later confirmed observations.
+- Monthly experiments track feature provenance and apply rolling coverage
+  policies before holdout evaluation and ablation. The main reports and
+  per-cutoff tables retain distinct metric aggregation scopes.
+- Exports write GeoPackage, CSV, or JSON artifacts. Manifests record stage
+  status, code and configuration provenance, input and output identities, and
+  runtime versions. Forecast reports preserve versioned files in history.
 
-## Provenance and reproducibility
+See [methodology](methodology.md) for interpretation and
+[source experiments](source-experiments.md) for source coverage and ablation.
 
-Manifests live in `outputs/reports/<city>/manifests/<stage>.json`. They record options, relevant configuration, dependencies, runtime versions, and outputs. The fingerprint incorporates a hash of analytical code. Large-file identity uses path, size, and `mtime_ns`, **not a full content hash**: a change preserving those metadata may escape detection. Identical downloads preserve identity to avoid unnecessary rebuilds.
+## Development
 
-An existing file without a valid manifest may appear stale. Failed stages should not be treated as current publications. To reproduce a result, retain configuration, inputs, code version, dependency versions, manifests, and, for forecasting, the `run_id` folder; the identifier alone does not encapsulate the entire environment.
+Install the core package with `python -m pip install -e .`. For the complete
+repository test suite, the existing optional runner tests also require
+`python -m pip install -e ./runner`. Run `python -m unittest discover -s tests -v`
+from the source directory. The suite uses temporary workspace fixtures.
 
-## Development and verification
-
-Install the project in editable mode with Python >=3.11 and work from the root. Existing tests use `unittest`; pytest is not required to run them:
-
-```powershell
-python -m unittest discover -s tests -v
-```
-
-For focused changes, start with the corresponding module:
-
-```powershell
-python -m unittest discover -s tests -p test_forecasting.py -v
-python -m unittest discover -s tests -p test_forecast_validation.py -v
-python -m unittest discover -s tests -p test_dashboard.py -v
-```
-
-Tests use synthetic city configurations and temporary source files. They cover both feature profiles, normalization, calendar boundaries, manifests, the dashboard, mature windows, rolling count coverage, and monthly metrics. One schema test validates the YAML documented in the San Francisco example.
-
-To add a city, follow [this guide](adding-a-city.md). To add a stage, jointly review `WORKFLOW_STEPS`, dependencies and outputs in `manifests.py`, availability and discovery in `status.py`, the runner, and tests. Keep schema definitions in `config/schemas/` synchronized with those packaged in `src/urbanriskkit/schema_definitions/` when changing a contract.
+When contributing a change, preserve the declared stage dependencies,
+configuration precedence, and report semantics. Update both the packaged
+schemas under `src/urbaneventkit/schema_definitions/` and the reference copies
+under `config/schemas/` if a contract changes. Keep the [editable diagrams](diagrams/README.md)
+synchronized with the Mermaid blocks above.

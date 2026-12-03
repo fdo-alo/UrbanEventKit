@@ -5,14 +5,14 @@ import pandas as pd
 import geopandas as gpd
 from shapely.geometry import Point, box
 
-from urbanriskkit.forecast_validation import score_forecast, selected_forecast_path
-from urbanriskkit.dashboard.forecast import ForecastMonitors
+from urbaneventkit.forecast_validation import score_forecast, selected_forecast_path
+from urbaneventkit_runner.dashboard.forecast import ForecastMonitors
 
 
 class FrozenForecastTests(unittest.TestCase):
     def fixture(self):
         grid = gpd.GeoDataFrame({"grid_id":["A","B"], "estimated_event_count":[2.,0.],
-            "risk_score_baseline":[.8,.2], "event_count":[5,0], "event_count_1y":[4,0],
+            "priority_score_baseline":[.8,.2], "event_count":[5,0], "event_count_1y":[4,0],
             "city_coverage_fraction":[1.,.0001], "forecast_start":["2024-02-01"]*2,
             "forecast_end_exclusive":["2024-03-01"]*2}, geometry=[box(0,0,10,10),box(10,0,20,10)], crs=3857)
         events = gpd.GeoDataFrame({"event_date":pd.to_datetime(["2024-01-31 23:59:59", "2024-02-01 00:00:00",
@@ -80,7 +80,7 @@ class FrozenForecastTests(unittest.TestCase):
         from pathlib import Path
         import yaml
         from unittest.mock import patch
-        from urbanriskkit.dashboard.jobs import JobManager
+        from urbaneventkit_runner.dashboard.jobs import JobManager
         with tempfile.TemporaryDirectory() as directory:
             paths=[]
             for city in ("first","second"):

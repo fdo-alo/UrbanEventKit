@@ -1,4 +1,4 @@
-# City Configs
+# Study area configurations
 
 Each city should have its own config folder:
 
@@ -6,14 +6,11 @@ Each city should have its own config folder:
 config/cities/<city_slug>/datasets.yaml
 ```
 
-The YAML is still the source of truth for adding a city. It can be edited
-directly, or generated dataset by dataset from the dashboard's **Add dataset**
-and **Map columns** flow. The UI always shows the proposed canonical mapping
-and a normalized preview before it saves the adapter.
+Edit the YAML directly and inspect validation results through the Python API.
 
-Copy the [tracked template](_template/datasets.yaml) or the
+Copy the [template](_template/datasets.yaml) or the
 [San Francisco example](../../docs/examples/san-francisco.md) into a city folder.
-Git ignores local city YAMLs. A city may use different
+The repository excludes local city YAMLs. A city may use different
 source column names and file formats, but every dataset must normalize to one
 of the contracts in `config/schemas`.
 
@@ -22,7 +19,7 @@ Required pipeline role:
 ```yaml
 pipeline:
   dataset_roles:
-    events: <risk_events_dataset_key>
+    events: <events_dataset_key>
 ```
 
 A role can combine multiple source partitions after each one normalizes to the
@@ -32,7 +29,7 @@ same schema:
 pipeline:
   dataset_roles:
     events:
-      datasets: [risk_events_2023, risk_events_2024]
+      datasets: [events_2023, events_2024]
       operation: concat
 ```
 
@@ -51,7 +48,7 @@ Cities without a verified point asset inventory may use an event-only profile:
 pipeline:
   feature_profile: event_only
   dataset_roles:
-    events: <risk_events_dataset_key>
+    events: <events_dataset_key>
     assets: null
   enabled_workflows: [download, intermediate, grid, baseline, supervised]
 ```
@@ -59,7 +56,7 @@ pipeline:
 Event-only grids omit asset counts, densities, and event-per-asset features.
 The supervised workflow remains available and records `feature_profile` as
 `event_only`. Monthly modeling can also run without assets or weather.
-`enabled_workflows` controls which stages the dashboard can offer.
+`enabled_workflows` limits stage availability in workflow status.
 
 Temporal backtests are source-independent after the events dataset normalizes
 to `event_date` and point geometry. Configure their generated cutoffs and
@@ -86,7 +83,7 @@ schema. Weather is optional and only used by experimental pipelines.
 [Source configuration and coverage policies](../../docs/source-experiments.md)
 
 Relative input and output paths are resolved against the project containing
-the `config` directory, so CLI and Python calls do not depend on the current
+the `config` directory, so explicit Python API calls do not depend on the current
 working directory.
 
 ## Geometry strategies
@@ -127,21 +124,18 @@ value_map:
 A dataset without `source_url` is treated as a local input and must already
 exist at `local_path`.
 
-## Draft configs
+## Draft configurations
 
-Use `status: draft` plus a concise `draft_reason` when sources are documented
-but the city cannot run safely yet. The dashboard will list the city as an
-incomplete configuration and will block workflow execution until the draft
-marker is removed.
-
+Use `inspect_city_config()` to find missing sources and unresolved mappings.
+Resolve pending requirements before running dependent stages.
 
 ## Adapter operation order and preparation reports
 
-The adapter processes **read → source `row_filters` → `column_map` → canonical `drop_missing` / `drop_duplicates` → value maps and constants → source metadata → dates → geometry → schema coercion and numeric transformations → spatial cleanup → validation → export**. A filter must name the column that exists in the source, for example `Type`, even if `column_map` later renames it to `event_type`. Missing filter columns are errors, with the same guidance in the dashboard log/preview.
+The adapter processes **read → source `row_filters` → `column_map` → canonical `drop_missing` / `drop_duplicates` → value maps and constants → source metadata → dates → geometry → schema coercion and numeric transformations → spatial cleanup → validation → export**. A filter must name the column that exists in the source, for example `Type`, even if `column_map` later renames it to `event_type`. Missing filter columns are errors.
 
 Optional `date_formats` maps canonical date columns to explicit formats; omission keeps automatic inference. Optional `csv_chunksize` enables early filtering per CSV block and `read_columns` limits loaded source columns (include every column needed by the adapter). Global normalization and deduplication still operate on the concatenated filtered data. Inspect heterogeneous column types before enabling blocks.
 
-Preparation JSON reports distinguish configured exclusions, invalid required dates, invalid geometry, records outside configured bounds, exact duplicates and distinct records sharing an identifier. They also include temporal coverage and warnings; suspicious periods are retained. Monthly parameters and artifact paths can be omitted when coverage allows a valid automatic proposal; review the effective parameters in the dashboard and `monthly_parameters.json`.
+Preparation JSON reports distinguish configured exclusions, invalid required dates, invalid geometry, records outside configured bounds, exact duplicates and distinct records sharing an identifier. They also include temporal coverage and warnings; suspicious periods are retained. Monthly parameters and artifact paths can be omitted when coverage allows a valid automatic proposal; review the effective parameters in `monthly_parameters.json`.
 
 
 ## Calendar boundaries, midnight records, and exact duplicates
@@ -169,7 +163,7 @@ Date normalization automatically accepts exact `24:00`, including zero seconds/f
 
 After date parsing and schema coercion, an event represented in both forms is automatically consolidated only when it has the same nonempty `event_id`, the same normalized `event_date`, and all other row values agree. The original canonical `00:00` row is kept. Different IDs, timestamps (including `01:00`), or conflicting attributes are preserved. This targeted correction needs no new YAML flag; general exact-row deduplication remains opt-in.
 
-Preparation reports expose `normalized_24_hour_dates`, `removed_equivalent_midnight_rows`, `midnight_identity_conflict_groups`, and `remaining_repeated_identifiers_distinct_rows`. Removed aliases are a separate accounting category from configured cleanup. The dashboard shows normalization/removal counts and warns on conflicting records. Source files remain unchanged.
+Preparation reports expose `normalized_24_hour_dates`, `removed_equivalent_midnight_rows`, `midnight_identity_conflict_groups`, and `remaining_repeated_identifiers_distinct_rows`. Removed aliases are a separate accounting category from configured cleanup. Source files remain unchanged.
 
 
 ## Seasonal coverage checks and monthly Top-K reporting
@@ -184,6 +178,6 @@ Monthly classification, regression and ablation summaries distinguish:
 
 Monthly summaries do not export ambiguous `top_*` columns or compatibility aliases. `global_top_k_scope`, `primary_top_k_scope`, `evaluation_cutoff_count` and `zero_target_cutoff_count` make the aggregation explicit. Zero-event cutoffs retain Capture=0 and Lift=0, matching existing benchmark conventions; their count is reported. Overlapping horizons can count one incident at several reference dates, so pooled totals are not unique incident counts. Classification AUC/AP retain pooled scope, explicitly marked by `classification_metric_scope`.
 
-Each summary also has a sibling `<summary_stem>_by_cutoff.csv` containing the date, forecast horizon/end, model, Top-K budget, captured/total future events, capture and lift. Ablation detail additionally records the experiment and feature list. These outputs follow custom summary paths, are discovered in the dashboard, and are required/checked by workflow manifests. Ablation console comparisons now use monthly mean lift. No new YAML keys are required.
+Each summary also has a sibling `<summary_stem>_by_cutoff.csv` containing the date, forecast horizon/end, model, Top-K budget, captured/total future events, capture and lift. Ablation detail additionally records the experiment and feature list. These outputs follow custom summary paths and are required/checked by workflow manifests. Ablation console comparisons now use monthly mean lift. No new YAML keys are required.
 
 Monthly summary CSVs present `monthly_mean_top_*` immediately after model identity and the primary scope. No `primary_top_*` duplicate aliases are needed. Single-cutoff core evaluations retain their local `top_*` metrics, since there is only one evaluation cutoff; this is a separate output contract.

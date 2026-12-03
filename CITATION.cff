@@ -1,0 +1,9 @@
+cff-version: "1.2.0"
+message: "If you use UrbanEventKit in your research, please cite this software."
+title: UrbanEventKit
+type: software
+authors:
+  - given-names: Fernando
+    family-names: Gonzalez Alonso
+version: "0.1.0"
+license: Apache-2.0

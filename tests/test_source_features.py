@@ -13,13 +13,13 @@ import yaml
 from shapely.geometry import Point, box
 from threadpoolctl import threadpool_limits
 
-from urbanriskkit.experimental.source_features import (
+from urbaneventkit.experimental.source_features import (
     source_specs, add_source_features, add_interactions, ablation_sets, read_registry,
 )
-from urbanriskkit.experimental.model_experiments import _monthly_predictors
-from urbanriskkit.pipeline_config import get_pipeline_path, load_city_config
-from urbanriskkit.manifests import manifest_valid, provenance
-from urbanriskkit.workflows import run_workflow_step
+from urbaneventkit.experimental.model_experiments import _monthly_predictors
+from urbaneventkit.pipeline_config import get_pipeline_path, load_city_config
+from urbaneventkit.manifests import manifest_valid, provenance
+from urbaneventkit.workflows import run_workflow_step
 
 
 class SourceFeatureTests(unittest.TestCase):
@@ -156,7 +156,7 @@ class SourceFeatureTests(unittest.TestCase):
             add_source_features(self.grid(), self.grid(), "a", {"type": "point_assets"}, "2023-01-31")
 
     def test_target_registry_excludes_unregistered_columns_and_labels(self):
-        from urbanriskkit.experimental.source_features import base_registry
+        from urbaneventkit.experimental.source_features import base_registry
         table = pd.DataFrame({"event_count": [1], "cutoff_month": [2], "asset_count": [3],
                               "trash_event_count": [5], "future_event_count": [7]})
         registry = base_registry(table)
@@ -179,7 +179,7 @@ class SourceFeatureTests(unittest.TestCase):
             events = pd.DataFrame(records)
             geometry = {"type": "coordinate_columns", "longitude_column": "x", "latitude_column": "y", "crs": "EPSG:3857"}
             datasets = {}
-            for name, schema in (("events", "risk_events"), ("observations_a", "auxiliary_events"), ("observations_b", "auxiliary_events")):
+            for name, schema in (("events", "events"), ("observations_a", "auxiliary_events"), ("observations_b", "auxiliary_events")):
                 frame = events.copy()
                 if name == "observations_b":
                     frame.x = 15
@@ -223,7 +223,7 @@ class SourceFeatureTests(unittest.TestCase):
             self.assertFalse(february.empty)
             self.assertTrue(february[["source_a_count_30d", "a_b"]].isna().all().all())
             self.assertTrue(february.source_b_count_90d.notna().all())
-            from urbanriskkit.temporal import temporal_report_path
+            from urbaneventkit.temporal import temporal_report_path
             reports = json.loads(temporal_report_path(config).read_text())["source_window_coverage"]
             self.assertEqual(len(reports), 2 * table.cutoff_date.nunique())
             self.assertIn(("a", "partial", "mask"), {(r["source"], r["status"], r["applied_action"]) for r in reports})
@@ -236,7 +236,7 @@ class SourceFeatureTests(unittest.TestCase):
             self.assertEqual(summary.groupby("experiment").total_cells.first().nunique(), 1)
             self.assertEqual(summary.groupby("experiment").total_future_events.first().nunique(), 1)
             self.assertTrue(all(manifest_valid(config, step) for step in ("monthly", "monthly_evaluation", "ablation")))
-            from urbanriskkit.status import inspect_city_config
+            from urbaneventkit.status import inspect_city_config
             status = inspect_city_config(path)
             stages = {s["key"]: s for s in status["stages"]}
             self.assertTrue(all(stages[s]["state"] == "ready" for s in ("monthly", "monthly_evaluation", "ablation")))

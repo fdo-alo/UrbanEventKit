@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from urbanriskkit.io import download_dataset
+from urbaneventkit.io import download_dataset
 
 
 class DownloadRetryTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class DownloadRetryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "boundary.json"
             path.write_bytes(b"old boundary")
-            with patch("urbanriskkit.io.time.sleep") as sleep, patch("urbanriskkit.io.requests.get", side_effect=[
+            with patch("urbaneventkit.io.time.sleep") as sleep, patch("urbaneventkit.io.requests.get", side_effect=[
                 requests.ConnectionError("reset"), requests.Timeout("timeout"), self.response([b"new boundary"])
             ]) as get:
                 download_dataset({"local_path": str(path), "source_url": "https://example.test/boundary"}, overwrite=True)
@@ -34,7 +34,7 @@ class DownloadRetryTests(unittest.TestCase):
             raise requests.ConnectionError("stream reset")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "data.csv"
-            with patch("urbanriskkit.io.time.sleep"), patch("urbanriskkit.io.requests.get", side_effect=[
+            with patch("urbaneventkit.io.time.sleep"), patch("urbaneventkit.io.requests.get", side_effect=[
                 self.response(interrupted()), self.response([b"complete"])
             ]):
                 download_dataset({"local_path": str(path), "source_url": "https://example.test/data"})
@@ -45,7 +45,7 @@ class DownloadRetryTests(unittest.TestCase):
             path = Path(directory) / "data.csv"
             path.write_bytes(b"cached")
             original = path.stat().st_mtime_ns
-            with patch("urbanriskkit.io.time.sleep"), patch("urbanriskkit.io.requests.get", side_effect=requests.ConnectionError("reset")) as get:
+            with patch("urbaneventkit.io.time.sleep"), patch("urbaneventkit.io.requests.get", side_effect=requests.ConnectionError("reset")) as get:
                 with self.assertRaisesRegex(requests.ConnectionError, "Existing local file retained"):
                     download_dataset({"local_path": str(path), "source_url": "https://example.test/data"}, overwrite=True)
                 self.assertEqual(get.call_count, 3)
@@ -58,7 +58,7 @@ class DownloadRetryTests(unittest.TestCase):
             path = Path(directory) / "missing.csv"
             response = self.response([])
             response.__enter__.return_value.raise_for_status.side_effect = requests.HTTPError("404")
-            with patch("urbanriskkit.io.requests.get", return_value=response) as get, patch("urbanriskkit.io.time.sleep") as sleep:
+            with patch("urbaneventkit.io.requests.get", return_value=response) as get, patch("urbaneventkit.io.time.sleep") as sleep:
                 with self.assertRaises(requests.HTTPError):
                     download_dataset({"local_path": str(path), "source_url": "https://example.test/missing"})
                 self.assertEqual(get.call_count, 1)

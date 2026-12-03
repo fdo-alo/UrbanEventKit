@@ -3,10 +3,10 @@ import unittest
 import geopandas as gpd
 import pandas as pd
 from shapely.geometry import Point, box
-from urbanriskkit.modeling import split_events_by_date, build_supervised_grid_table_for_cutoff
-from urbanriskkit.cleaning import normalize_dataset
-from urbanriskkit.temporal import audit_event_timestamps
-from urbanriskkit.date_boundaries import cutoff_end_exclusive
+from urbaneventkit.modeling import split_events_by_date, build_supervised_grid_table_for_cutoff
+from urbaneventkit.cleaning import normalize_dataset
+from urbaneventkit.temporal import audit_event_timestamps
+from urbaneventkit.date_boundaries import cutoff_end_exclusive
 
 
 class CalendarBoundaryTests(unittest.TestCase):
@@ -66,7 +66,7 @@ class CalendarBoundaryTests(unittest.TestCase):
     def test_exact_deduplication_is_opt_in_and_preserves_distinct_ids(self):
         source=pd.DataFrame({"event_id":["A","A","B"],"event_date":["2024-01-01 00:00"]*3,
                              "event_type":["Fire"]*3,"x":[1]*3,"y":[1]*3})
-        config={"schema":"risk_events","source_city":"test","source_dataset":"events","date_columns":["event_date"],
+        config={"schema":"events","source_city":"test","source_dataset":"events","date_columns":["event_date"],
                 "geometry":{"type":"coordinate_columns","longitude_column":"x","latitude_column":"y","crs":"EPSG:3857"}}
         report={}
         self.assertEqual(len(normalize_dataset(source,config,report)),3)
@@ -81,7 +81,7 @@ class CalendarBoundaryTests(unittest.TestCase):
 
 class MidnightAliasTests(unittest.TestCase):
     def config(self):
-        return {"schema":"risk_events","source_city":"test","source_dataset":"events",
+        return {"schema":"events","source_city":"test","source_dataset":"events",
                 "date_columns":["event_date"],"date_formats":{"event_date":"%d-%m-%Y %H:%M"},
                 "geometry":{"type":"coordinate_columns","longitude_column":"x","latitude_column":"y","crs":"EPSG:3857"}}
 
@@ -134,7 +134,7 @@ class MidnightAliasTests(unittest.TestCase):
             self.assertEqual(result.event_date.iloc[0],pd.Timestamp("2025-01-01"))
 
     def test_rollover_handles_month_leap_and_year_without_pardoning_invalid_times(self):
-        from urbanriskkit.cleaning import normalize_dates
+        from urbaneventkit.cleaning import normalize_dates
         source=pd.DataFrame({"date":["2024-02-29 24:00:00","2024-04-30 24:00:00","2024-12-31 24:00:00",
                                      "2024-12-31 24:01:00","2024-12-31 24:00:01"]})
         result=normalize_dates(source,["date"],{"date":"%Y-%m-%d %H:%M:%S"})
@@ -142,7 +142,7 @@ class MidnightAliasTests(unittest.TestCase):
         self.assertTrue(result.date.iloc[3:].isna().all())
 
     def test_rollover_accepts_iso_timezone_and_zero_fractional_seconds(self):
-        from urbanriskkit.cleaning import normalize_dates
+        from urbaneventkit.cleaning import normalize_dates
         source=pd.DataFrame({"date":["2024-12-31T24:00:00.000Z","2025-01-01T00:00:00.000Z"]})
         result=normalize_dates(source,["date"],{"date":"ISO8601"})
         self.assertTrue(result.date.eq(pd.Timestamp("2025-01-01",tz="UTC")).all())
